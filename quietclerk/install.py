@@ -34,8 +34,8 @@ from xml.sax.saxutils import escape
 from xml.parsers.expat import ExpatError
 
 LABEL = 'local.quietclerk.serve'
-# Loads (without running) every model the chosen transcription models need; fails when one is missing.
-VERIFY_MODELS = ('from quietclerk.backends.mlx import MODELS, model_snapshot; from quietclerk.models import selected_repos; '
+# Check that every required model's pinned snapshot is complete without loading model weights.
+VERIFY_MODELS = ('from quietclerk.backends.mlx import model_snapshot; from quietclerk.models import selected_repos; '
                  '[model_snapshot(repo) for repo in selected_repos()]')
 LEGACY_LABEL = 'local.rec.pipeline'
 STOP_WAIT_SEC = 60  # serve finishes or interrupts its current stage on SIGTERM
@@ -789,18 +789,21 @@ def doctor(*, root=None, adapter=None, home=None, agents=None, legacy_labels=())
     paths = Layout(root, home, Path(__file__).parent.parent, Path(agents or home / 'Library/LaunchAgents'),
                    home / 'Library/Application Support/QuietClerk', root / 'settings.toml')
     rows = list(adapter.machine_info(root).items())
-    cache = Path(os.environ.get('HF_HUB_CACHE', Path(os.environ.get('HF_HOME', home / '.cache/huggingface')) / 'hub'))
-    from .backends.mlx import MODELS
+    # The bootstrap doctor also runs before the Hub library is installed.
+    hf_home = Path(os.environ.get('HF_HOME', Path(os.environ.get('XDG_CACHE_HOME', home / '.cache')) / 'huggingface'))
+    cache = Path(os.environ.get('HF_HUB_CACHE', os.environ.get('HUGGINGFACE_HUB_CACHE', hf_home / 'hub'))).expanduser()
+    from .backends import ModelMissing
+    from .backends.mlx import MODELS, model_snapshot
     from .models import configured_asr_model, configured_second_pass_model, selected_repos
     chosen_env = {'QC_SETTINGS': str(paths.settings)}
     chosen = selected_repos(configured_asr_model(chosen_env), configured_second_pass_model(chosen_env))
     for name, repo in MODELS.items():
         snapshots = cache / ('models--' + repo.replace('/', '--')) / 'snapshots'
         try:
-            found = any(p.is_dir() and any(p.iterdir()) for p in snapshots.glob('*'))
-            state = 'snapshot present (not load-verified)' if found else 'missing'
-        except OSError:
-            state = 'unavailable'
+            model_snapshot(repo, cache=cache)
+            state = 'snapshot present (not load-verified)'
+        except ModelMissing:
+            state = 'missing'
         rows.append((f'model {name}', f'{state}: {snapshots}' + ('' if repo in chosen else ' (not used by the chosen transcription models)')))
     for label in (LABEL, *legacy_services(paths, legacy_labels)):
         try:

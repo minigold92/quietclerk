@@ -42,7 +42,7 @@ DEFAULTS = {'root': str(Path.home() / 'QuietClerk'), 'inbox': None, 'output': No
             'updates.check': True, 'vocabulary.terms': [], 'vocabulary.replace': [],
             'summary.sections': {}, 'summary.instructions': '',
             'memo.enabled': False, 'memo.min_sec': 10, 'daily_note.path': '', 'alerts.stuck_hours': 12}
-ASR_MODELS = ('cohere-nano', 'qwen3')   # first = default; roles and downloads are in backends.mlx
+ASR_MODELS = ('cohere-nano', 'cohere-2', 'qwen3')   # first = default; roles and downloads are in backends.mlx
 SECOND_PASS_MODELS = ('off', 'cohere-2', 'whisper')   # first = default
 PROVIDERS = ('codex', 'claude', 'gemini', 'ollama', 'omp')
 
@@ -157,7 +157,7 @@ def _validate(key, value):
     if key in options and value not in options[key]:
         raise SettingsError(key, 'invalid language')
     if key == 'asr.model' and value not in ASR_MODELS:
-        raise SettingsError(key, 'expected cohere-nano or qwen3')
+        raise SettingsError(key, 'expected cohere-nano, cohere-2 or qwen3')
     if key == 'second_pass.model' and value not in SECOND_PASS_MODELS:
         raise SettingsError(key, 'expected off, cohere-2 or whisper')
     if key == 'summary.sections':
@@ -320,6 +320,8 @@ def load(path=None, environ=None):
         if values[key] is None:
             values[key] = str(Path(values['root']) / suffix)
     _check_extra_inboxes(values)
+    if values['asr.model'] == values['second_pass.model'] == 'cohere-2':
+        raise SettingsError('second_pass.model', 'Cohere 2 cannot be used for both passes')
     if values['daily_note.path']:
         # Only the template here: a vault that is briefly unavailable (sync, unmounted
         # disk) must not stop the service. Saving checks the vault (check_daily_note).

@@ -154,6 +154,17 @@ const serverWhy = (message) => {
   return hit ? hit[1]() : message;
 };
 
+function saveReason(field, message) {
+  if (field === 'since') return L('형식이 맞지 않아요. 예: 2026-11-09 23:00', 'Wrong format. Example: 2026-11-09 23:00');
+  if (isVocabulary(field)) return serverWhy(message);
+  if (field === EXTRA) return inboxWhy(message);
+  if (field === 'second_pass.model' && message.endsWith('Cohere 2 cannot be used for both passes')) {
+    return L('Cohere 2를 첫 받아쓰기에 쓰면 2차 받아쓰기는 끄거나 Whisper를 골라 주세요.',
+      'If Cohere 2 is your first transcription model, turn off the second pass or choose Whisper.');
+  }
+  return serverReason(field, message);
+}
+
 // Settings has two tabs (design: docs/ui/redesign-0.0.17.html ④): Basic (settings-basic.js) and Advanced (everything below, as it was).
 // The last tab is remembered; a link to something that lives under Advanced (/settings#s-vocab) opens that tab.
 const TAB_KEY = 'qc.settings.tab';
@@ -234,6 +245,7 @@ export async function mount({content}) {
     if (same(next, effective(key))) delete state.draft[key];
     else state.draft[key] = next;
     delete state.errors[key];
+    if (key === 'asr.model' && next !== 'cohere-2') delete state.errors['second_pass.model'];
     renderBar();
     if (memoNote) paintMemoNote();
   }
@@ -712,17 +724,18 @@ export async function mount({content}) {
         field({id: 'f-ui', key: 'ui.language', label: L('화면 언어', 'Display language'), help: L('이 화면에만 적용돼요', 'Affects this screen only'), apply: 'now', control: h('div', {id: 'f-ui'}, langSwitch())})),
       section('s-asr', L('받아쓰기 모델', 'Transcription model'),
         segField('asr.model', 'f-asr', L('받아쓰기 모델', 'Transcription model'), L('녹음을 글자로 옮기는 첫 단계', 'The first step, from speech to text'), 'rec',
-          [['cohere-nano', L('Cohere Nano (빠름)', 'Cohere Nano (fast)')], ['qwen3', L('Qwen3 (이전 방식)', 'Qwen3 (earlier)')]]),
+          [['cohere-nano', L('Cohere Nano (빠름)', 'Cohere Nano (fast)')], ['cohere-2', L('Cohere 2 (정확도 우선)', 'Cohere 2 (accuracy first)')],
+           ['qwen3', L('Qwen3 (이전 방식)', 'Qwen3 (earlier)')]]),
         segField('second_pass.model', 'f-sp', L('2차 받아쓰기', 'Second pass'), L('교정할 때 참고하는 둘째 받아쓰기', 'A second reading used as a reference when correcting'), 'rec',
           [['off', L('끔 (빠름, 기본)', 'Off (fast, default)')], ['cohere-2', L('Cohere 2 (정확도 우선)', 'Cohere 2 (accuracy first)')],
            ['whisper', L('Whisper (이전 방식)', 'Whisper (earlier)')]]),
         h('div', {class: 'stack small ink'},
-          h('p', null, L('Cohere Nano는 모델이 약 0.57GB로 작고 Qwen3보다 훨씬 빨라요. 다만 단어장을 받지 못해서, 이 모델을 쓰면 단어장은 교정과(켜 둔 경우) 2차 받아쓰기에만 쓰여요. Qwen3는 단어장을 받아쓰기에도 쓰지만 모델이 약 3.7GB예요.',
-            'Cohere Nano is small (about 0.57 GB) and much faster than Qwen3. It cannot take a word list, so with it the word list reaches only the correction and, when it is on, the second pass. Qwen3 also uses the word list while transcribing, but its models are about 3.7 GB.')),
-          h('p', null, L('2차 받아쓰기는 끄는 게 기본이에요. 1차(Nano)가 충분히 정확해져서 2차를 켜도 글자 오류율 차이가 1점 안쪽이고, 끄면 회의마다 시간과 저장 공간이 줄어요. 켜면 교정이 둘째 받아쓰기를 참고해서 더 정확해질 수 있어요. Cohere 2는 회의당 약 2분(1시간 회의 기준)이 더 걸리고 모델을 2.6GB 더 받아요. 단어장은 받지 못해요. Whisper는 더 느리고 단어장을 받아요. 언어 감지는 어느 쪽이든 Whisper가 해요.',
-            'The second pass is off by default. The first pass (Nano) is accurate enough that turning the second on changes the character error rate by under 1 point, and leaving it off saves time and disk for every meeting. With it on, the correction reads a second transcription and can be more accurate. Cohere 2 adds about 2 minutes per meeting (for a one-hour meeting) and 2.6 GB more to download; it cannot take a word list. Whisper is slower and takes the word list. Language detection uses Whisper either way.')),
-          h('p', {class: 'muted'}, L('다음 녹음부터 적용돼요. 이미 만든 회의록은 그 회의록에서 ‘처음부터 다시’를 눌러야 바뀌어요. 이 Mac에 없는 모델은 터미널에서 python -m quietclerk.models prefetch 로 받아요(설정 1단계).',
-            'Applies from the next recording. To redo minutes you\'ve already made, press ‘Redo from scratch’ on that note. A model that isn\'t on this Mac is fetched in Terminal with python -m quietclerk.models prefetch (setup step 1).'))),
+          h('p', null, L('Cohere Nano는 약 0.57GB이고 빠르게 받아써요. Cohere 2는 더 정확하고 모델은 약 2.6GB예요. 두 Cohere 모델은 단어장을 받지 못해요. Qwen3는 받아쓰기에 단어장을 쓰고 모델은 약 3.7GB예요.',
+            'Cohere Nano is fast and takes about 0.57 GB. Cohere 2 is more accurate and takes about 2.6 GB. Neither Cohere model takes a word list. Qwen3 uses your word list and takes about 3.7 GB.')),
+          h('p', null, L('2차 받아쓰기는 끄는 게 기본이에요. 켜면 교정에서 둘째 받아쓰기를 참고해요. 2차에 Cohere 2를 쓰면 1시간 회의당 약 2분이 더 걸리고 모델을 2.6GB 더 받아요. 첫 받아쓰기에 Cohere 2를 골랐다면 2차는 끄거나 Whisper를 골라 주세요. Whisper는 더 느리지만 단어장을 받아요. 언어 감지는 어느 쪽이든 Whisper가 해요.',
+            'The second pass is off by default. Turn it on to give correction a second transcript. A Cohere 2 second pass adds about 2 minutes per meeting (for a one-hour meeting) and 2.6 GB more to download. If Cohere 2 is your first transcription model, turn off the second pass or choose Whisper. Whisper is slower but takes a word list. Language detection uses Whisper either way.')),
+          h('p', {class: 'muted'}, L('다음 녹음부터 적용돼요. 이미 만든 회의록은 ‘처음부터 다시’를 눌러야 바뀌어요. 필요한 모델은 저장한 뒤 기본 탭에서 받아요.',
+            'Applies from the next recording. To redo existing minutes, choose ‘Redo from scratch’. After saving, use the Basic tab to download any missing models.'))),
       ),
       section('s-vocab', L('단어장', 'Word list'),
         h('div', {class: 'stack small ink'},
@@ -911,7 +924,7 @@ export async function mount({content}) {
       const field = error.body && error.body.field;
       if ((error.status === 400 || error.status === 409) && field) {
         state.errors[field] = error.status === 409 ? L('환경 변수로 정해져 있어 바꿀 수 없어요.', 'Fixed by an environment variable; it can\'t be changed.')
-          : field === 'since' ? L('형식이 맞지 않아요. 예: 2026-11-09 23:00', 'Wrong format. Example: 2026-11-09 23:00') : isVocabulary(field) ? serverWhy(String(error.body.error)) : field === EXTRA ? inboxWhy(String(error.body.error)) : serverReason(field, String(error.body.error));
+          : saveReason(field, String(error.body.error));
         state.notice = banner('err', '!', [h('b', null, L('저장하지 못했어요.', 'Not saved.')), ' ',
           L('빨간 항목 1개를 고쳐 주세요. 나머지는 아직 바뀌지 않았어요.', 'Fix the 1 item in red. Nothing else has changed yet.'), ' ', code(`${error.status} {field: ${field}}`)]);
       } else {

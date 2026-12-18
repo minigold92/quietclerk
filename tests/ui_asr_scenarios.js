@@ -24,14 +24,14 @@ Object.assign(scenarios, {
     const radios = () => qa('[data-key="asr.model"] input[type="radio"]').map((r) => ({value: r.value, checked: !!r.checked, label: text(r.parentNode)}));
     const seen = {nav: qa('nav a.chip').map(text), section: text(q('#s-asr h2')), label: text(field.querySelector('label')), help: text(field.querySelector('.help')),
       tags: text(field.querySelector('.tags')), explain: text(q('#s-asr .stack')), initial: radios(), bar: barText()};
-    qa('[data-key="asr.model"] input[type="radio"]').find((r) => r.value === 'qwen3').dispatchEvent({type: 'change'});
+    qa('[data-key="asr.model"] input[type="radio"]').find((r) => r.value === 'cohere-2').dispatchEvent({type: 'change'});
     seen.chosen = {bar: barText()};
     await save();
     seen.saved = {bodies: savedBodies(), saveOff: saveButton().disabled};
-    w.fail = {status: 400, body: {field: 'asr.model', error: 'expected cohere-nano or qwen3'}};
-    qa('[data-key="asr.model"] input[type="radio"]').find((r) => r.value === 'cohere-nano').dispatchEvent({type: 'change'});
+    w.fail = {status: 400, body: {field: 'second_pass.model', error: 'second_pass.model: Cohere 2 cannot be used for both passes'}};
+    qa('[data-key="second_pass.model"] input[type="radio"]').find((r) => r.value === 'cohere-2').dispatchEvent({type: 'change'});
     await save();
-    seen.refused = {banner: text(q('.banner.err')), saves: savedBodies().length};
+    seen.refused = {field: text(q('[data-key="second_pass.model"] .err-text')), saves: savedBodies().length};
     return seen;
   },
   async secondPassModel({lang, settings}) {

@@ -6,12 +6,14 @@ from types import SimpleNamespace
 import pytest
 
 from quietclerk import models
-from quietclerk.backends.mlx import MODEL_REVISIONS, model_snapshot
+from quietclerk.backends import ModelMissing
+from quietclerk.backends.mlx import MODEL_REVISIONS, SNAPSHOT_FILES, model_snapshot
 
 
 @pytest.fixture
 def hub(tmp_path, monkeypatch):
     repos = models.selected_repos('cohere-nano')   # the default set: diarization, whisper (language detection), Cohere Nano; the second pass is off
+    cache_root = tmp_path / 'cache'
     cached = {}
     downloads = []
     state = SimpleNamespace(free=models.WORKING_BYTES, offline=False, metadata=[])
@@ -28,10 +30,18 @@ def hub(tmp_path, monkeypatch):
         assert revision == MODEL_REVISIONS[repo]
         return cached.get((repo, name))
 
+    def snapshot(repo):
+        return cache_root / ('models--' + repo.replace('/', '--')) / 'snapshots' / MODEL_REVISIONS[repo]
+
     def download(repo, *, revision, **kwargs):
         assert revision == MODEL_REVISIONS[repo]
         downloads.append((repo, kwargs))
-        return str(tmp_path / revision)
+        path = snapshot(repo)
+        for name in SNAPSHOT_FILES[repo]:
+            file = path / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        return str(path)
 
     def cache(repo, name, size):
         path = tmp_path / f'{repos.index(repo)}-{name}'
@@ -41,12 +51,14 @@ def hub(tmp_path, monkeypatch):
     for repo in repos:
         cache(repo, 'weights.bin', 100)
         cache(repo, 'config.json', 2)
+        download(repo, revision=MODEL_REVISIONS[repo])
+    downloads.clear()
     monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(
         HfApi=lambda: SimpleNamespace(model_info=info), try_to_load_from_cache=lookup,
         snapshot_download=download))
-    monkeypatch.setitem(sys.modules, 'huggingface_hub.constants', SimpleNamespace(HF_HUB_CACHE=str(tmp_path / 'new-cache')))
+    monkeypatch.setitem(sys.modules, 'huggingface_hub.constants', SimpleNamespace(HF_HUB_CACHE=str(cache_root)))
     monkeypatch.setattr(models.shutil, 'disk_usage', lambda path: SimpleNamespace(free=state.free))
-    return SimpleNamespace(repos=repos, cached=cached, downloads=downloads, state=state)
+    return SimpleNamespace(repos=repos, cached=cached, downloads=downloads, state=state, snapshot=snapshot)
 
 
 def test_all_cached_needs_only_working_reserve_and_reports_present(hub, capsys):
@@ -90,12 +102,22 @@ def test_metadata_failure_reserves_full_set_and_logs_fallback(hub, capsys):
     assert hub.downloads == []
     assert '전체 크기 2.45 GB' in capsys.readouterr().err
     hub.state.free += 1
+    repo = hub.repos[-1]
+    (hub.snapshot(repo) / '.gitattributes').unlink()
     models.prefetch()
-    assert len(hub.downloads) == 3
+    assert hub.downloads == [(repo, {})]
 
 
-def test_inference_uses_same_pinned_snapshot(hub):
-    repo = hub.repos[0]
-    _, identity = model_snapshot(repo)
-    assert identity == repo + '@' + MODEL_REVISIONS[repo]
-    assert hub.downloads == [(repo, {'local_files_only': True})]
+def test_prefetch_repairs_a_pinned_snapshot_even_if_byte_estimate_is_zero(hub, capsys):
+    repo = hub.repos[-1]
+    readme = hub.snapshot(repo) / 'README.md'
+    readme.unlink()
+    readme.symlink_to(readme.with_name('missing-blob'))
+    with pytest.raises(ModelMissing, match='README.md'):
+        model_snapshot(repo)
+    assert not hub.downloads
+    readme.unlink()
+    models.prefetch(app_progress=True)
+    assert hub.downloads == [(repo, {})]
+    assert model_snapshot(repo) == (hub.snapshot(repo), repo + '@' + MODEL_REVISIONS[repo])
+    assert f'downloading: {repo}' in capsys.readouterr().out

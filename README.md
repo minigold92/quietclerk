@@ -50,11 +50,11 @@ does the same job with hardware you probably own:
 
 - **Hands-off.** Save a recording and walk away. The phone syncs it, the Mac picks it up once the
   file stops changing, and a note appears. Failed steps retry; nothing is processed twice.
-- **Guarded transcription.** Repeat loops and phrases models invent in silence are cut and listed;
-  a word list of your names and terms steers recognition and fixes known mishearings.
+- **Guarded transcription.** Repeat loops and phrases models invent in silence are cut and listed.
+  A word list guides correction and recognition in models that support it. Known mishearings can be replaced locally.
 - **Speakers and timestamps.** Local diarization (NVIDIA Nemotron 3) and transcription
-  (Cohere Transcribe 2 Nano with word times, or Qwen3-ASR 1.7B with word alignment; plus an optional Cohere Transcribe 2 or
-  Whisper second pass) on Apple Silicon via MLX.
+  (Cohere Transcribe 2 Nano and Cohere Transcribe 2 provide word times; Qwen3-ASR 1.7B uses word alignment)
+  on Apple Silicon via MLX. An optional second pass gives the correction another transcript to consult.
 - **Short, checkable minutes.** Key summary, decisions, open issues and tasks with owner and
   deadline. Every sentence ends with links like `[[#^t12|01:23]]` to the transcript line it came
   from, so you can check it in seconds. Owners, deadlines and numbers are then checked against those
@@ -141,7 +141,12 @@ There is no human ground truth for these recordings, so the accuracy numbers are
 commercial services, not absolute. Summary quality has been judged only by the author. The table above was
 measured with Qwen3-ASR, the transcription model before 2026-12-09.
 
-**Transcription model** (setting `asr.model`, in Settings → Transcription model). Measured 2026-12-09 on a
+**Transcription model** (`asr.model`, Settings → Advanced → Transcription model). **Accurate** in Basic
+selects Cohere Transcribe 2 (2B, 8-bit) for the first transcription and turns off the second pass. Allow about
+1–2 minutes more per hour of audio than Nano, and a 2.6 GB model download if it isn't already installed. Fast and
+Balanced use Nano; Nano is still the default. You can still choose Qwen3 under Advanced.
+
+The Nano and Qwen3 figures below were measured 2026-12-09 on a
 MacBook (M3 Max) with the same four full Korean meetings (2 h 25 min in total), no word list. Distance is the
 character error against the Samsung and CLOVA transcripts of those meetings (averages over the four meetings), which are not ground truth:
 
@@ -150,12 +155,13 @@ character error against the Samsung and CLOVA transcripts of those meetings (ave
 | Cohere Transcribe 2 Nano (default) | 13.7 / 17.0 % | 1 (6 words) | 80 s | 0.57 GB |
 | Qwen3-ASR + aligner (`qwen3`) | 17.0 / 19.3 % | 0 | 383 s | 3.74 GB |
 
-Nano cannot take a word list: with it, the word list reaches only the correction (and the second pass, when you turn it on).
+Neither Cohere model takes a word list. Your list still reaches the correction and a Whisper second pass.
 
 **Second pass** (setting `second_pass.model`, same section; **off by default**). The second pass never becomes the transcript; it is
 a second reading the correction looks at. It is off because Nano got more accurate: a second reading gains within
 1 point of character error, and leaving it off saves about 2 minutes and 2.6 GB per meeting. Choose `cohere-2` (accuracy first) or
-`whisper` (the earlier way) to turn it on. **After updating from 0.0.15 or earlier, an installation whose `settings.toml` has no
+`whisper` (the earlier way) to turn it on. If Cohere 2 is your first model, the second pass can be Off or Whisper.
+**After updating from 0.0.15 or earlier, an installation whose `settings.toml` has no
 `second_pass.model` has the second pass off.** On the same four meetings: how often a place where it differs from the first
 transcript (Nano) was a real error, and the time for the four (against the Samsung and CLOVA transcripts, not ground truth):
 
@@ -172,7 +178,8 @@ Language detection uses Whisper whichever second pass you choose, so the Whisper
 
 ## Requirements
 
-- **An Apple Silicon Mac** that stays on and logged in (16 GB tested). About 2.4 GB of disk for models (5.0 GB if you turn on the Cohere 2 second pass, 5.6 GB if you choose Qwen3, 8.1 GB with both).
+- **An Apple Silicon Mac** that stays on and logged in (16 GB tested). About 2.4 GB of disk for the default models;
+  4.4 GB with Accurate, 5.6 GB with Qwen3 alone, or 8.1 GB with Qwen3 and a Cohere 2 second pass.
 - **Homebrew** with `uv` and `ffmpeg`: `brew install uv ffmpeg`
 - **A summary engine:** [Codex CLI](https://github.com/openai/codex) (tested daily) or
   [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in with your subscription.
@@ -240,7 +247,8 @@ rm -rf ~/QuietClerk "$HOME/Library/Application Support/QuietClerk"
 
 The [Releases](https://github.com/minigold92/quietclerk/releases) page has a menu bar app that
 **installs the engine on first open**, without Terminal or Homebrew. Choose **Agree and install engine**:
-it checks Apple Silicon, macOS 14+, an internet connection and enough free disk (engine ~2GB + models ~2.4GB; ~5.0GB with the Cohere 2 second pass, ~5.6GB with Qwen3),
+it checks Apple Silicon, macOS 14+, an internet connection and free space for the engine (~2 GB), missing model files
+(~2.4 GB for the default models, ~4.4 GB for Accurate) and work files,
 shows installation stages/model completions and elapsed time, then opens the setup wizard.
 The engine starts at login and keeps running after you quit the app. An existing CLI installation
 is reused, not replaced. App-owned engines follow the bundled engine version/dependency lock using

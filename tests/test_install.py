@@ -393,6 +393,20 @@ def test_doctor_reports_machine_models_and_legacy_service_read_only(old_root, mo
     assert tree_bytes(old_root['home']) == before
 
 
+def test_doctor_reports_a_partial_pinned_model_as_missing(old_root, tmp_path, monkeypatch):
+    from quietclerk.backends.mlx import MODELS, MODEL_REVISIONS
+
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path))
+    repo = MODELS['cohere_2']
+    folder = tmp_path / ('models--' + repo.replace('/', '--')) / 'snapshots' / MODEL_REVISIONS[repo]
+    folder.mkdir(parents=True)
+    (folder / 'config.json').touch()
+    report = install.doctor(root=old_root['root'], home=old_root['home'],
+                            agents=old_root['agents'], adapter=FakeMac())
+    row = next(line for line in report.splitlines() if line.startswith('model cohere_2 '))
+    assert row.split('|', 1)[1].lstrip().startswith('missing:')
+
+
 def test_cli_installer_dry_run_has_no_import_time_root_writes(old_root, tmp_path):
     home = tmp_path / 'fresh-cli-home'
     home.mkdir()

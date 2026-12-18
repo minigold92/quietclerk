@@ -118,7 +118,7 @@ async function step1({content, footer}) {
       : tile('todo', '', L('메모리', 'Memory'), L('메모리 크기를 읽지 못했어요.', 'Couldn\'t read the memory size.'), '—'));
     const enough = c.disk_free_bytes >= NEED_BYTES;
     add(!enough, enough
-      ? tile('done', '✓', L('저장 공간', 'Disk'), L('모델 약 2.4GB와 작업 공간이 들어가요(2차 받아쓰기를 Cohere 2로 켜면 약 5.0GB, Qwen3를 고르면 약 5.6GB). 2GB 아래로 내려가면 처리를 멈춰요.', 'Fits the models (about 2.4 GB; about 5.0 GB with Cohere 2 as the second pass, about 5.6 GB with Qwen3) and working files. Processing stops below 2 GB free.'), L(`여유 ${gigabytes(c.disk_free_bytes)}`, `${gigabytes(c.disk_free_bytes)} free`))
+      ? tile('done', '✓', L('저장 공간', 'Disk'), L('기본 모델 약 2.4GB와 작업 공간이 들어가요. 다른 모델을 고르면 받기 전에 공간을 다시 점검해요.', 'There is space for the default models (about 2.4 GB) and working files. Other models get a separate check before downloading.'), L(`여유 ${gigabytes(c.disk_free_bytes)}`, `${gigabytes(c.disk_free_bytes)} free`))
       : tile('fail', '✕', L('저장 공간', 'Disk'), L('모델 약 2.4GB를 받고도 2GB가 남아야 해요. 공간을 비운 뒤 다시 점검해 주세요.', 'You need room for the models (about 2.4 GB) plus 2 GB left. Free up space, then check again.'), L(`여유 ${gigabytes(c.disk_free_bytes)}`, `${gigabytes(c.disk_free_bytes)} free`)));
     for (const [name, tool, why] of [['ffmpeg', c.ffmpeg, L('녹음을 변환하는 데 필요해요.', 'Needed to convert recordings.')], ['uv', c.uv, L('파이썬 환경을 만드는 데 필요해요.', 'Needed to create the Python environment.')]]) {
       add(!tool.installed, tool.installed

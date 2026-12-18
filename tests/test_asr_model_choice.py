@@ -1,4 +1,4 @@
-"""`asr.model`: Cohere Transcribe 2 Nano (default) or Qwen3-ASR + aligner as the first transcription.
+"""`asr.model`: Nano (default), Cohere 2, or Qwen3-ASR + aligner as the first transcription.
 
 Synthetic audio and fake models only; never touches recordings, the model cache or the network."""
 import json
@@ -31,7 +31,7 @@ def test_asr_model_default_values_and_where_it_is_read(tmp_path):
 
 
 @pytest.mark.parametrize('bad', ['whisper', '', 'Qwen3', 'cohere', 1, None, True, ['qwen3']])
-def test_asr_model_refuses_anything_but_the_two_choices(tmp_path, bad):
+def test_asr_model_refuses_unknown_choices(tmp_path, bad):
     with pytest.raises(config.SettingsError) as error:
         config._validate('asr.model', bad)
     assert error.value.field == 'asr.model'
@@ -53,6 +53,9 @@ def test_asr_model_is_saved_and_the_api_schema_knows_it(tmp_path):
     updated = settings_api.save(config.load(tmp_path / 'settings.toml', env), {'asr': {'model': 'qwen3'}}, environ=env)
     assert updated.get('asr.model') == 'qwen3'
     assert config.load(tmp_path / 'settings.toml', env).get('asr.model') == 'qwen3'
+    assert validator.is_valid({'asr': {'model': 'cohere-2'}})
+    updated = settings_api.save(updated, {'asr.model': 'cohere-2'}, environ=env)
+    assert updated.get('asr.model') == config.load(updated.path, env).get('asr.model') == 'cohere-2'
 
 
 # ---- which models a stage uses
@@ -61,6 +64,8 @@ def test_transcribe_models_follow_the_setting_and_other_stages_do_not():
     assert mlx.stage_models('transcribe', {}) == ('cohere_nano',)
     assert mlx.stage_models('transcribe', {'asr.model': 'cohere-nano'}) == ('cohere_nano',)
     assert mlx.stage_models('transcribe', {'asr.model': 'qwen3'}) == ('asr', 'aligner')
+    assert mlx.stage_models('transcribe', {'asr.model': 'cohere-2'}) == ('cohere_2',)
+    assert mlx.required_roles('cohere-2') == ('diarize', 'whisper', 'cohere_2')
     for stage in ('diarize', 'detect_language'):
         assert mlx.stage_models(stage, {'asr.model': 'qwen3'}) == mlx.stage_models(stage, {}) == mlx.STAGE_MODELS[stage]
     assert mlx.MODELS['cohere_nano'] == 'mlx-community/cohere-transcribe-2.0-nano-8bit'
@@ -96,7 +101,7 @@ def test_worker_reports_the_models_of_the_chosen_transcription(tmp_path, capsys)
             asked.append(roles)
             return {role: 'repo/' + role + '@' + 'a' * 40 for role in roles}
 
-    for choice, roles in (('qwen3', ('asr', 'aligner')), ('cohere-nano', ('cohere_nano',))):
+    for choice, roles in (('qwen3', ('asr', 'aligner')), ('cohere-nano', ('cohere_nano',)), ('cohere-2', ('cohere_2',))):
         settings = tmp_path / 'run-settings.json'
         settings.write_text(json.dumps({'asr.model': choice}))
         args = ['--run-settings', str(settings), '--stage', 'transcribe', '--in', str(wav), '--in', str(detection),
@@ -107,7 +112,7 @@ def test_worker_reports_the_models_of_the_chosen_transcription(tmp_path, capsys)
 
 
 def test_backend_refuses_a_model_revision_that_differs_from_the_run(monkeypatch, tmp_path):
-    monkeypatch.setattr(mlx, 'model_snapshot', lambda repo, revision=None: (tmp_path, repo + '@' + 'b' * 40))
+    monkeypatch.setattr(mlx, 'model_snapshot', lambda repo: (tmp_path, repo + '@' + 'b' * 40))
     backend = mlx.MLXBackend({'model_ids': {'cohere_nano': mlx.MODELS['cohere_nano'] + '@' + NANO_REVISION}})
     with pytest.raises(InvalidOutput):
         backend._model('cohere_nano')
@@ -126,43 +131,39 @@ def keep(tmp_path, name, stage, params):
     return out
 
 
-def test_changing_the_model_redoes_transcribe_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize('before', ['qwen3', 'cohere-nano'])
+def test_switching_to_cohere_2_invalidates_only_the_transcription_branch(tmp_path, monkeypatch, before):
     monkeypatch.setattr(models, '_identities',
                         lambda roles: {role: mlx.MODELS[role] + '@' + 'a' * 40 for role in roles})
-    qwen, nano = ctx_for({'asr.model': 'qwen3'}), ctx_for({'asr.model': 'cohere-nano'})
-    first = models._params('transcribe', qwen)
-    cohere = models._params('transcribe', nano)
-    assert first['models'] == {'asr': mlx.MODELS['asr'] + '@' + 'a' * 40, 'aligner': mlx.MODELS['aligner'] + '@' + 'a' * 40}
-    assert cohere['models'] == {'cohere_nano': mlx.MODELS['cohere_nano'] + '@' + 'a' * 40}
-    assert 'alignment' in first and 'cohere' not in first
+    old = ctx_for({'asr.model': before, 'second_pass.model': 'whisper'})
+    new = ctx_for({'asr.model': 'cohere-2', 'second_pass.model': 'whisper'})
+    first = models._params('transcribe', old)
+    cohere = models._params('transcribe', new)
+    assert cohere['models'] == {'cohere_2': mlx.MODELS['cohere_2'] + '@' + 'a' * 40}
     assert cohere['cohere']['transcript_mode'] == 'verbatim' and cohere['cohere']['word_timestamps'] and 'alignment' not in cohere
     asr = keep(tmp_path, 'asr.json', 'transcribe', first)
     assert artifacts.reusable(asr, 'transcribe', {}, first)
     assert not artifacts.reusable(asr, 'transcribe', {}, cohere)
-    # the second pass (its own setting) and the earlier stages do not depend on the choice
-    alt = keep(tmp_path, 'alt.json', 'second_pass', models._params('second_pass', qwen))
-    assert artifacts.reusable(alt, 'second_pass', {}, models._params('second_pass', nano))
-    for stage in ('diarize', 'detect_language'):
-        assert models._params(stage, qwen) == models._params(stage, nano)
+    for stage in ('diarize', 'detect_language', 'second_pass'):
+        previous = keep(tmp_path, stage + '.json', stage, models._params(stage, old))
+        assert artifacts.reusable(previous, stage, {}, models._params(stage, new))
     # a new revision of the same model is a new model, too
     monkeypatch.setattr(models, '_identities',
                         lambda roles: {role: mlx.MODELS[role] + '@' + 'c' * 40 for role in roles})
-    assert not artifacts.reusable(asr, 'transcribe', {}, models._params('transcribe', qwen))
+    assert not artifacts.reusable(asr, 'transcribe', {}, models._params('transcribe', old))
 
 
-def test_cohere_cache_ignores_the_word_list_but_not_replacements(tmp_path, monkeypatch):
+@pytest.mark.parametrize('choice', ['cohere-nano', 'cohere-2'])
+def test_cohere_cache_ignores_the_word_list_but_not_replacements(tmp_path, monkeypatch, choice):
     monkeypatch.setattr(models, '_identities', lambda roles: {role: 'repo@' + 'a' * 40 for role in roles})
-    ctx = ctx_for({'asr.model': 'cohere-nano'})
+    ctx = ctx_for({'asr.model': choice})
     params = models._params('transcribe', ctx)
     assert 'vocabulary.terms' not in params
     out = keep(tmp_path, 'asr.json', 'transcribe', params)
     ctx.settings['vocabulary.terms'] = ['책마루']   # Cohere cannot take it: its text is the same
     assert artifacts.reusable(out, 'transcribe', {}, models._params('transcribe', ctx))
-    ctx.settings['second_pass.model'] = 'cohere-2'
-    assert 'vocabulary.terms' not in models._params('second_pass', ctx)   # nor can the Cohere 2 second pass
-    ctx.settings['second_pass.model'] = 'whisper'
-    assert models._params('second_pass', ctx)['vocabulary.terms'] == ['책마루']   # the whisper second pass still takes it
-    del ctx.settings['second_pass.model']
+    whisper = ctx_for({**ctx.settings, 'second_pass.model': 'whisper'})
+    assert models._params('second_pass', whisper)['vocabulary.terms'] == ['책마루']
     ctx.settings['vocabulary.replace'] = [{'from': '책마루', 'to': '책나무'}]
     assert not artifacts.reusable(out, 'transcribe', {}, models._params('transcribe', ctx))
 
@@ -231,13 +232,14 @@ def result(seconds, text, *, aligned=True, tokens=10):
 
 
 @pytest.mark.parametrize('lang', ['ko', 'en'])
-def test_cohere_decodes_each_balanced_chunk_with_the_fixed_options(monkeypatch, lang):
+@pytest.mark.parametrize('choice, role', [('cohere-nano', 'cohere_nano'), ('cohere-2', 'cohere_2')])
+def test_cohere_decodes_each_balanced_chunk_with_the_fixed_options(monkeypatch, lang, choice, role):
     said = sequence('회의를 시작합니다', '안건을 설명합니다', '결정을 정리합니다')
     backend, calls, loaded = fake_cohere(
         monkeypatch, lambda seconds, options: result(seconds, said()), seconds=130,
-        settings={'vocabulary.terms': ['책마루', '피그마']})
+        settings={'asr.model': choice, 'vocabulary.terms': ['책마루', '피그마']})
     out = backend.transcribe('fake.wav', lang)
-    assert loaded == ['cohere_nano']   # not the Qwen models
+    assert loaded == [role]
     assert [round(c['seconds'], 2) for c in calls] == [43.33] * 3   # ceil(130/60) equal chunks
     for call in calls:
         assert call['language'] == lang and call['transcript_mode'] == 'verbatim' and call['word_timestamps'] is True
@@ -272,11 +274,14 @@ def test_cohere_rejects_an_unsupported_language(monkeypatch):
     assert calls == []
 
 
-def test_cohere_loop_is_retried_once_on_15_second_pieces(monkeypatch, capsys):
+@pytest.mark.parametrize('choice, role', [('cohere-nano', 'cohere_nano'), ('cohere-2', 'cohere_2')])
+def test_cohere_loop_is_retried_once_on_15_second_pieces(monkeypatch, capsys, choice, role):
     said = sequence('첫째 구간입니다', '둘째 구간입니다', '셋째 구간입니다')
-    backend, calls, _ = fake_cohere(
-        monkeypatch, lambda seconds, options: result(seconds, '반복 문장입니다 ' * 4 if seconds > 15 else said()), seconds=40)
+    backend, calls, loaded = fake_cohere(
+        monkeypatch, lambda seconds, options: result(seconds, '반복 문장입니다 ' * 4 if seconds > 15 else said()),
+        seconds=40, settings={'asr.model': choice})
     out = backend.transcribe('fake.wav', 'ko')
+    assert loaded == [role]
     assert [round(c['seconds'], 1) for c in calls] == [40.0, 13.3, 13.3, 13.3]   # one retry, balanced pieces under 15 s
     assert [w['text'] for w in out['words']] == ['첫째', '구간입니다', '둘째', '구간입니다', '셋째', '구간입니다']
     assert out['dropped'] == []
@@ -315,15 +320,17 @@ def test_cohere_alignment_error_retries_on_pieces_and_keeps_the_text(monkeypatch
     assert 'reason=align_failed chunk=0 retry=subchunks' in capsys.readouterr().out
 
 
-def test_cohere_piece_that_cannot_be_aligned_stays_as_a_segment_row(monkeypatch, capsys):
+@pytest.mark.parametrize('choice, role', [('cohere-nano', 'cohere_nano'), ('cohere-2', 'cohere_2')])
+def test_cohere_piece_that_cannot_be_aligned_stays_as_a_segment_row(monkeypatch, capsys, choice, role):
     said = sequence('정렬 못 하는 첫 문장', '정렬 못 하는 둘째 문장', '정렬 못 하는 셋째 문장')
 
     def generate(seconds, options):
         if options['word_timestamps']:
             raise ValueError(CTC)
         return result(seconds, said(), aligned=False)
-    backend, calls, _ = fake_cohere(monkeypatch, generate, seconds=40)
+    backend, _, loaded = fake_cohere(monkeypatch, generate, seconds=40, settings={'asr.model': choice})
     out = backend.transcribe('fake.wav', 'ko')
+    assert loaded == [role]
     third = 40 / 3
     assert out['dropped'] == []
     assert out['words'] == [{'start': pytest.approx(i * third, abs=1e-3), 'end': pytest.approx((i + 1) * third, abs=1e-3), 'text': text}
@@ -457,11 +464,11 @@ def test_unreadable_hub_metadata_reserves_the_size_of_the_chosen_set(hub, capsys
 def test_prefetch_command_line_takes_the_model(monkeypatch):
     asked = []
     monkeypatch.setattr(downloads, 'prefetch', lambda **kw: asked.append(kw))
-    monkeypatch.setattr(sys, 'argv', ['models', 'prefetch', '--asr', 'qwen3'])
+    monkeypatch.setattr(sys, 'argv', ['models', 'prefetch', '--asr', 'cohere-2'])
     downloads.main()
     monkeypatch.setattr(sys, 'argv', ['models', 'prefetch'])
     downloads.main()
-    assert asked == [{'app_progress': False, 'asr_model': 'qwen3', 'second_pass': None},
+    assert asked == [{'app_progress': False, 'asr_model': 'cohere-2', 'second_pass': None},
                      {'app_progress': False, 'asr_model': None, 'second_pass': None}]
 
 
@@ -515,11 +522,13 @@ from test_server_screens import UPDATE_UI_HARNESS, needs_node, run_ui, word_sett
 
 ASR_TEXT = {
     'ko': {'nav': '받아쓰기 모델', 'section': '받아쓰기 모델', 'help': '녹음을 글자로 옮기는 첫 단계', 'apply': '다음 녹음부터 적용',
-           'options': ['Cohere Nano (빠름)', 'Qwen3 (이전 방식)'],
-           'one_line': '단어장을 받지 못해서, 이 모델을 쓰면 단어장은 교정과(켜 둔 경우) 2차 받아쓰기에만 쓰여요'},
+           'options': ['Cohere Nano (빠름)', 'Cohere 2 (정확도 우선)', 'Qwen3 (이전 방식)'],
+           'one_line': '두 Cohere 모델은 단어장을 받지 못해요',
+           'conflict': 'Cohere 2를 첫 받아쓰기에 쓰면 2차 받아쓰기는 끄거나 Whisper를 골라 주세요.'},
     'en': {'nav': 'Model', 'section': 'Transcription model', 'help': 'The first step, from speech to text', 'apply': 'Applies from the next recording',
-           'options': ['Cohere Nano (fast)', 'Qwen3 (earlier)'],
-           'one_line': 'It cannot take a word list, so with it the word list reaches only the correction and, when it is on, the second pass'},
+           'options': ['Cohere Nano (fast)', 'Cohere 2 (accuracy first)', 'Qwen3 (earlier)'],
+           'one_line': 'Neither Cohere model takes a word list',
+           'conflict': 'If Cohere 2 is your first transcription model, turn off the second pass or choose Whisper.'},
 }
 
 
@@ -535,14 +544,14 @@ def asr_harness(tmp_path_factory):
 
 @needs_node
 @pytest.mark.parametrize('lang', ['ko', 'en'])
-def test_settings_screen_offers_the_two_models_saves_the_choice_and_says_what_it_costs(asr_harness, lang):
+def test_settings_screen_offers_cohere_2_and_explains_the_duplicate_pass_error(asr_harness, lang):
     t = ASR_TEXT[lang]
     seen = run_ui(asr_harness, 'asrModel', lang=lang, settings=word_settings(lang))
     assert t['nav'] in seen['nav'] and seen['section'] == t['section'] and seen['label'] == t['section'] and seen['help'] == t['help']
     assert t['apply'] in seen['tags'] and 'asr.model' not in seen['tags']
     assert t['one_line'] in seen['explain']   # the word-list difference is on the screen, in the display language
-    assert [(r['value'], r['label']) for r in seen['initial']] == [('cohere-nano', t['options'][0]), ('qwen3', t['options'][1])]
-    assert [r['checked'] for r in seen['initial']] == [True, False]   # the engine's default is shown selected
-    assert seen['chosen']['bar'] != seen['bar']   # picking Qwen3 is a pending change with its own save bar
-    assert seen['saved']['bodies'] == [{'asr.model': 'qwen3'}] and seen['saved']['saveOff']
-    assert seen['refused']['saves'] == 2 and seen['refused']['banner']   # a refused value is shown, never reported as saved
+    assert [(r['value'], r['label']) for r in seen['initial']] == list(zip(['cohere-nano', 'cohere-2', 'qwen3'], t['options']))
+    assert [r['checked'] for r in seen['initial']] == [True, False, False]
+    assert seen['chosen']['bar'] != seen['bar']
+    assert seen['saved']['bodies'] == [{'asr.model': 'cohere-2'}] and seen['saved']['saveOff']
+    assert seen['refused']['saves'] == 2 and t['conflict'] in seen['refused']['field']

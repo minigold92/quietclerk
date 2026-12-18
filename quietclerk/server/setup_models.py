@@ -38,20 +38,17 @@ class ModelDownloads:
         self._state = 'idle'
         self._done = self._total = 0
         self._error = self._transfer = None
-        self._incomplete = set()
 
     def _items(self, settings):
         roles = models.required_roles(settings.get('asr.model'), settings.get('second_pass.model'))
         items = []
         for role in roles:
             repo = models.MODELS[role]
-            present = False
-            if repo not in self._incomplete:
-                try:
-                    model_snapshot(repo)
-                    present = True
-                except ModelMissing:
-                    pass
+            try:
+                model_snapshot(repo)
+                present = True
+            except ModelMissing:
+                present = False
             items.append({'role': role, 'repo': repo, 'present': present, 'bytes': models.ROLE_BYTES[role]})
         return items
 
@@ -96,15 +93,11 @@ class ModelDownloads:
             for repo, size in missing.items():
                 blobs = cache / ('models--' + repo.replace('/', '--')) / 'blobs'
                 with self._lock:
-                    # A snapshot directory may appear before the last blob is complete. Do not
-                    # report it present (or skip it on retry) until the Hub call has finished.
-                    self._incomplete.add(repo)
                     self._transfer = blobs, _blob_bytes(blobs), size
                 models.fetch_snapshot(repo, max_workers=1)
                 model_snapshot(repo)
                 with self._lock:
                     self._transfer = None
-                    self._incomplete.remove(repo)
                     self._done += size
         except Exception as exc:
             # Hub/network/filesystem failures must not escape the task or expose URLs or local paths.

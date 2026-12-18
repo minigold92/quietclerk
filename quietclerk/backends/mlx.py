@@ -24,11 +24,26 @@ MODEL_REVISIONS = {
     MODELS['cohere_nano']: 'a672c2ff33b580749bd81473b4526a1a0b021e9f',
     MODELS['cohere_2']: '062c60e1cbad7fdb2591235b569fb8ba6b709f8b',
 }
+# Files from the Hub tree at the pins above. A partial cache may not have a Hub tree listing of its own.
+_COMMON_FILES = ('.gitattributes', 'README.md', 'config.json')
+_QWEN_FILES = ('chat_template.json', 'generation_config.json', 'merges.txt', 'model.safetensors',
+               'model.safetensors.index.json', 'preprocessor_config.json', 'tokenizer_config.json', 'vocab.json')
+_COHERE_FILES = ('alignment_tokenizer/tokenizer.json', 'alignment_tokenizer/tokenizer_config.json',
+                 'chat_template.jinja', 'generation_config.json', 'model.safetensors', 'model.safetensors.index.json',
+                 'processor_config.json', 'special_tokens_map.json', 'tokenizer.json', 'tokenizer_config.json')
+SNAPSHOT_FILES = {
+    MODELS['diarize']: _COMMON_FILES + ('model.safetensors',),
+    MODELS['asr']: _COMMON_FILES + _QWEN_FILES,
+    MODELS['aligner']: _COMMON_FILES + _QWEN_FILES,
+    MODELS['whisper']: _COMMON_FILES + ('weights.safetensors',),
+    MODELS['cohere_nano']: _COMMON_FILES + _COHERE_FILES,
+    MODELS['cohere_2']: _COMMON_FILES + _COHERE_FILES,
+}
 QWEN_LANGUAGES = {'ko': 'Korean', 'en': 'English'}
 # Models of the stages that do not depend on settings. The transcribe stage follows `asr.model`, the second pass
 # `second_pass.model` (none when it is off); language detection keeps whisper whichever second-pass model is chosen.
 STAGE_MODELS = {'diarize': ('diarize',), 'detect_language': ('whisper',)}
-ASR_ROLES = {'cohere-nano': ('cohere_nano',), 'qwen3': ('asr', 'aligner')}
+ASR_ROLES = {'cohere-nano': ('cohere_nano',), 'cohere-2': ('cohere_2',), 'qwen3': ('asr', 'aligner')}
 DEFAULT_ASR = 'cohere-nano'
 SECOND_PASS_ROLES = {'off': (), 'cohere-2': ('cohere_2',), 'whisper': ('whisper',)}   # off loads no model
 DEFAULT_SECOND_PASS = 'off'
@@ -69,19 +84,19 @@ def balanced_chunks(samples, sample_rate, max_sec=60):
     return [(samples * i // count, samples * (i + 1) // count) for i in range(count)]
 
 
-def model_snapshot(repo, revision=None):
+def model_snapshot(repo, *, cache=None):
+    """Open a complete local snapshot of a pinned model without consulting the network."""
+    revision = MODEL_REVISIONS[repo]
     try:
-        from huggingface_hub import snapshot_download
-        revision = revision or MODEL_REVISIONS.get(repo)
-        options = {'local_files_only': True}
-        if revision is not None:
-            options['revision'] = revision
-        path = Path(snapshot_download(repo, **options)).resolve()
+        if cache is None:
+            from huggingface_hub.constants import HF_HUB_CACHE
+            cache = Path(HF_HUB_CACHE).expanduser()
+        path = cache / ('models--' + repo.replace('/', '--')) / 'snapshots' / revision
+        missing = [name for name in SNAPSHOT_FILES[repo] if not (path / name).is_file()]
     except (ImportError, OSError) as exc:
         raise ModelMissing(f'{repo}: {exc}') from exc
-    revision = path.name
-    if len(revision) != 40 or any(c not in '0123456789abcdef' for c in revision):
-        raise ModelMissing(f'{repo}: cache snapshot has no commit revision')
+    if missing:
+        raise ModelMissing(f'{repo}@{revision}: missing files: {", ".join(missing)}')
     return path, f'{repo}@{revision}'
 
 
@@ -134,8 +149,7 @@ class MLXBackend:
 
     def _model(self, role):
         expected = self.settings.get('model_ids', {}).get(role)
-        revision = expected.rsplit('@', 1)[1] if expected else None
-        path, identity = model_snapshot(MODELS[role], revision)
+        path, identity = model_snapshot(MODELS[role])
         if expected and identity != expected:
             raise InvalidOutput('model revision differs from run settings')
         self._used[role] = identity
@@ -212,9 +226,10 @@ class MLXBackend:
     def transcribe(self, wav, lang):
         if lang not in QWEN_LANGUAGES:
             raise InvalidOutput('unsupported transcription language')
-        if asr_model(self.settings) == 'qwen3':
+        choice = asr_model(self.settings)
+        if choice == 'qwen3':
             return self._transcribe_qwen(wav, lang)
-        return self._transcribe_cohere(wav, lang)
+        return self._transcribe_cohere(wav, lang, role=ASR_ROLES[choice][0])
 
     def _transcribe_qwen(self, wav, lang):
         import numpy as np
@@ -312,9 +327,8 @@ class MLXBackend:
             capped.extend(piece_capped)
         return rows, capped
 
-    def _transcribe_cohere(self, wav, lang, *, role='cohere_nano', chunk_sec=60, words=True):
-        """Cohere decoding shared by the first transcription (Nano, 60 s chunks, model word times) and the second
-        pass (the 2B model, 30 s chunks, segment rows)."""
+    def _transcribe_cohere(self, wav, lang, *, role, chunk_sec=60, words=True):
+        """First pass: word times and 60 s chunks. Second pass: segment rows and 30 s chunks."""
         from mlx_audio.stt import load
         audio, sr = read_audio(wav)
         model = load(self._model(role))

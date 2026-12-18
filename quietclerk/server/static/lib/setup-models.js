@@ -15,7 +15,7 @@ export const PREFETCH = 'python -m quietclerk.models prefetch';
 const ROLE = {
   diarize: ['화자 분리', 'Speaker separation'], whisper: ['언어 감지(Whisper)', 'Language detection (Whisper)'],
   cohere_nano: ['받아쓰기(Cohere Nano)', 'Transcription (Cohere Nano)'], asr: ['받아쓰기(Qwen3)', 'Transcription (Qwen3)'],
-  aligner: ['시각 맞추기(Qwen3)', 'Word timing (Qwen3)'], cohere_2: ['2차 받아쓰기(Cohere 2)', '2nd-pass transcription (Cohere 2)'],
+  aligner: ['시각 맞추기(Qwen3)', 'Word timing (Qwen3)'], cohere_2: ['받아쓰기(Cohere 2)', 'Transcription (Cohere 2)'],
 };
 const oneDecimal = (bytes) => (Math.max(0, Number(bytes) || 0) / 1024 ** 3).toFixed(1);
 
@@ -106,10 +106,10 @@ export function modelCard(watch) {
     if (s.api === 'missing') {
       // No download routes: the screen cannot download or follow it, so it says how to do it in Terminal.
       return h('section', {class: 'card tight', 'aria-labelledby': 'mh'}, h('h2', {id: 'mh'}, L('받아쓰기 모델', 'Transcription models')),
-        h('p', {class: 'small'}, L('받아쓰기 모델 3개, 약 2.4GB가 필요해요. 이 화면에서는 모델을 받거나 진행을 볼 수 없어서 터미널에서 받아 주세요:', 'Three transcription models, about 2.4 GB, are needed. This screen can\'t download them or show progress, so download them in Terminal:')),
+        h('p', {class: 'small'}, L('이 화면에서 모델을 받을 수 없어요. 지금 설정에 필요한 모델을 터미널에서 받아 주세요:', 'This screen can\'t download models. Download the ones your settings need in Terminal:')),
         h('div', {class: 'row'}, h('code', {class: 'grow'}, PREFETCH), btn({small: true, icon: 'copy', label: L('복사', 'Copy'), on: {click: copy}})),
-        h('p', {class: 'small muted'}, L('설정에서 받아쓰기 모델을 바꿨다면 같은 명령이 고른 모델을 받아요(Qwen3는 약 3.2GB 더, 2차 받아쓰기를 Cohere 2로 켜면 약 2.6GB 더). 모델이 받아졌는지는 이 화면에서 확인하지 않고, 다음 단계로 넘어가요.',
-          'If you chose other transcription models in Settings, the same command downloads those (Qwen3 adds about 3.2 GB; Cohere 2 as the second pass adds about 2.6 GB). The screen doesn\'t check whether they are downloaded, so you can go on.')),
+        h('p', {class: 'small muted'}, L('모델 받기가 끝날 때까지 기다리지 않고 다음 단계로 넘어갈 수 있어요.',
+          'You can continue to the next step before the download finishes.')),
         h('p', {class: 'small muted'}, L('Hugging Face에서 받고, 녹음은 보내지 않아요.', 'Downloads come from Hugging Face; no recordings are sent.')));
     }
     if (s.api === 'down') {

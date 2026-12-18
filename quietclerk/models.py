@@ -8,14 +8,14 @@ import sys
 import tomllib
 
 from . import config
-from .backends.mlx import MODELS, MODEL_REVISIONS, DEFAULT_ASR, DEFAULT_SECOND_PASS, required_roles
+from .backends import ModelMissing
+from .backends.mlx import MODELS, MODEL_REVISIONS, DEFAULT_ASR, DEFAULT_SECOND_PASS, model_snapshot, required_roles
 
 # Same decimal 2 GB floor as the engine's processing-space contract.
 WORKING_BYTES = 2_000_000_000
 # Conservative upper bound per pinned snapshot, in bytes (measured 0.20, 2.47, 1.28, 1.61, 0.57 and 2.57 GB, including small
 # files, rounded up); the sum over the chosen set is used only when the hub's file sizes cannot be read.
-# Default set (diarization, whisper, Cohere Nano, Cohere 2) measures 4.95 GB; Nano + whisper second pass 2.38 GB;
-# Qwen3-ASR + aligner + Cohere 2 + whisper + diarization 8.13 GB.
+# The default set measures 2.38 GB; replacing Nano with Cohere 2 brings it to about 4.4 GB.
 ROLE_BYTES = {'diarize': 200_000_000, 'asr': 2_500_000_000, 'aligner': 1_300_000_000, 'whisper': 1_650_000_000,
               'cohere_nano': 600_000_000, 'cohere_2': 2_600_000_000}
 
@@ -87,7 +87,7 @@ def cache_root():
     os.environ.setdefault('HF_HUB_DISABLE_XET', '1')
     from huggingface_hub.constants import HF_HUB_CACHE
 
-    return Path(HF_HUB_CACHE)
+    return Path(HF_HUB_CACHE).expanduser()
 
 
 def cache_free(cache):
@@ -119,7 +119,13 @@ def prefetch(*, app_progress=False, asr_model=None, second_pass=None):
             print(json.dumps({'ko': ko, 'en': en, 'error': ko + ' / ' + en}), flush=True)
         raise OSError(ko + ' / ' + en)
     for index, repo in enumerate(repos, 1):
-        cached = sizes is not None and sizes[repo] == 0
+        cached = False
+        if sizes is None or sizes[repo] == 0:
+            try:
+                model_snapshot(repo, cache=cache)
+                cached = True
+            except ModelMissing:
+                pass
         if app_progress:
             ko = '이미 있음' if cached else '받는 중'
             en = 'already present' if cached else 'downloading'

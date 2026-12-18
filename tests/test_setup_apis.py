@@ -1,6 +1,7 @@
 """Exercise authenticated setup endpoints without opening a terminal or contacting the Hub."""
 import json
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from jsonschema import Draft202012Validator
 from starlette.testclient import TestClient
 
 from quietclerk import config, models, store
-from quietclerk.backends.mlx import MODELS, MODEL_REVISIONS
+from quietclerk.backends.mlx import MODELS, MODEL_REVISIONS, SNAPSHOT_FILES
 from quietclerk.bootstrap_file import read_bootstrap
 from quietclerk.providers import cli
 from quietclerk.serve import Runtime
@@ -137,8 +138,16 @@ def hub(tmp_path, monkeypatch):
     def repo_path(repo):
         return cache / ('models--' + repo.replace('/', '--'))
 
+    def snapshot_path(repo):
+        return repo_path(repo) / 'snapshots' / MODEL_REVISIONS[repo]
+
     def present(repo):
-        (repo_path(repo) / 'snapshots' / MODEL_REVISIONS[repo]).mkdir(parents=True, exist_ok=True)
+        path = snapshot_path(repo)
+        path.mkdir(parents=True, exist_ok=True)
+        for name in SNAPSHOT_FILES[repo]:
+            file = path / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
 
     def blob(repo, name, size):
         directory = repo_path(repo) / 'blobs'
@@ -160,7 +169,7 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(snapshot_download=download))
     monkeypatch.setitem(sys.modules, 'huggingface_hub.constants', SimpleNamespace(HF_HUB_CACHE=str(cache)))
     monkeypatch.setattr(models.shutil, 'disk_usage', lambda _: SimpleNamespace(free=state.free))
-    state.present, state.blob = present, blob
+    state.present, state.blob, state.snapshot_path = present, blob, snapshot_path
     return state
 
 
@@ -182,6 +191,41 @@ def test_setup_models_reads_only_selected_local_snapshots(api, hub):
     changed = client.get(MODELS_URL).json()
     assert [item['role'] for item in changed['items']] == ['diarize', 'asr', 'aligner', 'whisper', 'cohere_2']
     assert changed['items'][-1]['present'] and hub.downloads == []
+
+
+def test_settings_refuse_duplicate_cohere_2_passes_without_saving(api):
+    client, runtime = api
+    original = runtime.settings.path.read_bytes()
+    response = client.put('/api/settings', json={'asr.model': 'cohere-2', 'second_pass.model': 'cohere-2'})
+    assert response.status_code == 400
+    assert response.json() == {'field': 'second_pass.model', 'error': 'second_pass.model: Cohere 2 cannot be used for both passes'}
+    assert runtime.settings.path.read_bytes() == original
+    assert client.put('/api/settings', json={'asr.model': 'cohere-2'}).status_code == 200
+    assert client.put('/api/settings', json={'second_pass.model': 'cohere-2'}).status_code == 400
+    assert client.get('/api/settings').json()['effective']['second_pass.model'] == 'off'
+    assert client.put('/api/settings', json={'asr.model': 'cohere-nano', 'second_pass.model': 'cohere-2'}).status_code == 200
+    assert client.put('/api/settings', json={'asr.model': 'cohere-2'}).status_code == 400
+    assert client.put('/api/settings', json={'asr.model': 'cohere-2', 'second_pass.model': 'off'}).status_code == 200
+
+
+def test_setup_downloads_an_incomplete_pinned_snapshot(api, hub):
+    client, runtime = api
+    for role in ('diarize', 'whisper', 'cohere_2'):
+        hub.present(MODELS[role])
+    missing = MODELS['cohere_2']
+    snapshot = hub.snapshot_path(missing)
+    # A complete snapshot at another revision does not count.
+    shutil.copytree(snapshot, snapshot.parent / ('a' * 40))
+    (snapshot / 'README.md').unlink()
+    assert client.put('/api/settings', json={'asr.model': 'cohere-2'}).status_code == 200
+    status = client.get(MODELS_URL).json()
+    assert [item['role'] for item in status['items'] if not item['present']] == ['cohere_2']
+    assert status['missing_bytes'] == models.ROLE_BYTES['cohere_2']
+    assert client.post(DOWNLOAD_URL).status_code == 202
+    drain(runtime)
+    assert hub.downloads == [missing]
+    assert (snapshot / 'README.md').is_file()
+    assert client.get(MODELS_URL).json()['missing_bytes'] == 0
 
 
 def drain(runtime):
@@ -253,7 +297,8 @@ def test_setup_download_failure_is_safe_and_partial_snapshot_is_retried(api, hub
     repo = MODELS['diarize']
 
     def fail(repo):
-        hub.present(repo)  # the Hub may create the snapshot before all its blobs have finished
+        hub.present(repo)
+        (hub.snapshot_path(repo) / 'model.safetensors').unlink()
         raise RuntimeError('private detail')
 
     hub.before_complete = fail

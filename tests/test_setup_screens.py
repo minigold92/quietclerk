@@ -314,26 +314,26 @@ def test_home_shows_the_card_only_while_no_engine_works(setup_harness, state):
 # ---- speed and accuracy
 
 STEPS = {
-    'fast': {'second_pass.model': 'off', 'providers.codex.speed': 'fast', 'providers.parallel': 3},
-    'balanced': {'second_pass.model': 'off', 'providers.codex.speed': 'standard', 'providers.parallel': 3},
-    'accurate': {'second_pass.model': 'cohere-2', 'providers.codex.speed': 'standard', 'providers.parallel': 3},
+    'fast': {'asr.model': 'cohere-nano', 'second_pass.model': 'off', 'providers.codex.speed': 'fast', 'providers.parallel': 3},
+    'balanced': {'asr.model': 'cohere-nano', 'second_pass.model': 'off', 'providers.codex.speed': 'standard', 'providers.parallel': 3},
+    'accurate': {'asr.model': 'cohere-2', 'second_pass.model': 'off', 'providers.codex.speed': 'standard', 'providers.parallel': 3},
 }
 OPTIONS = {
-    'ko': ['빠르게2차 받아쓰기 끔 · Codex 빠르게 (Codex 구독 사용량 2.5배)', '균형 (기본)2차 받아쓰기 끔 · 교정 조각 3개를 동시에',
-           '정확하게Cohere 2로 2차 받아쓰기 (모델 2.6GB 더, 1시간 회의당 약 2분 더)'],
-    'en': ['Fast2nd pass off · Codex fast (2.5x of your Codex plan usage)', 'Balanced (default)2nd pass off · 3 correction pieces at once',
-           'Accurate' + 'Cohere 2 as the 2nd pass (2.6 GB more models, about 2 more minutes per 1-hour meeting)'],
+    'ko': ['빠르게Cohere Nano · Codex 빠르게 (Codex 구독 사용량 2.5배)', '균형 (기본)Cohere Nano · 교정 조각 3개를 동시에',
+           '정확하게Cohere 2로 받아쓰기 (모델 2.6GB, 1시간 회의당 약 1~2분 더)'],
+    'en': ['FastCohere Nano · Codex fast (2.5x of your Codex plan usage)', 'Balanced (default)Cohere Nano · 3 correction pieces at once',
+           'AccurateCohere 2 transcription (2.6 GB model, about 1–2 minutes more per hour of audio)'],
 }
 
 
 @needs_node
 @pytest.mark.parametrize('lang', ['ko', 'en'])
 @pytest.mark.parametrize('pick', sorted(STEPS))
-def test_speed_and_accuracy_steps_put_exactly_three_keys(setup_harness, lang, pick):
+def test_speed_and_accuracy_steps_put_exactly_four_keys(setup_harness, lang, pick):
     seen = run_ui(setup_harness, 'speed', lang=lang, settings=values(lang), pick=pick)
     assert seen['first']['checked'] == ['balanced'] and seen['first']['custom'] is None   # the defaults are the middle step
     assert seen['first']['options'] == OPTIONS[lang]   # the 2.5x of the Codex plan is said before anyone picks "fast"
-    assert seen['puts'] == [STEPS[pick]]   # one request, these three keys and no others
+    assert seen['puts'] == [STEPS[pick]]
     assert seen['after']['checked'] == [pick] and seen['after']['custom'] is None
     assert {key: seen['saved'][key] for key in STEPS[pick]} == STEPS[pick]
 
@@ -361,7 +361,10 @@ CUSTOM = [
     ({'providers.parallel': 2}, 'custom'),
     ({'providers.parallel': 4, 'providers.codex.speed': 'fast'}, 'custom'),
     ({'providers.codex.speed': 'fast'}, 'fast'),
-    ({'second_pass.model': 'cohere-2'}, 'accurate'),
+    ({'second_pass.model': 'cohere-2'}, 'custom'),
+    ({'asr.model': 'qwen3'}, 'custom'),
+    ({'asr.model': 'cohere-2'}, 'accurate'),
+    ({'asr.model': 'cohere-2', 'second_pass.model': 'whisper'}, 'custom'),
 ]
 
 
@@ -373,7 +376,8 @@ def test_a_state_that_matches_no_step_is_custom(setup_harness):
 
 @needs_node
 @pytest.mark.parametrize('lang', ['ko', 'en'])
-@pytest.mark.parametrize('changes, shown', [({'second_pass.model': 'whisper'}, ['Whisper', 'Codex']), ({'providers.parallel': 2}, ['2'])])
+@pytest.mark.parametrize('changes, shown', [({'second_pass.model': 'whisper'}, ['Whisper', 'Codex']),
+                                          ({'providers.parallel': 2}, ['2']), ({'asr.model': 'qwen3'}, ['Qwen3'])])
 def test_custom_settings_are_shown_as_custom_with_no_step_chosen(setup_harness, lang, changes, shown):
     first = run_ui(setup_harness, 'speed', lang=lang, settings=values(lang, **changes))['first']
     assert first['checked'] == [] and first['custom'] == ('직접 설정' if lang == 'ko' else 'Custom')
@@ -386,7 +390,7 @@ def test_custom_settings_are_shown_as_custom_with_no_step_chosen(setup_harness, 
 
 @needs_node
 @pytest.mark.parametrize('lang', ['ko', 'en'])
-def test_a_second_pass_that_needs_models_says_so(setup_harness, lang):
+def test_accurate_preset_that_needs_models_says_so(setup_harness, lang):
     models = {'missing': int(2.6 * GB), 'total': int(2.6 * GB), 'only': 'cohere-2'}
     seen = run_ui(setup_harness, 'speed', lang=lang, settings=values(lang), pick='accurate', models=models, after='download')
     assert seen['first']['notice'] is None   # the middle step needs nothing more
@@ -395,12 +399,12 @@ def test_a_second_pass_that_needs_models_says_so(setup_harness, lang):
     assert [b['act'] for b in seen['after']['strip']] == ['models-start']
     assert seen['download']['posts'] == 1 and seen['download']['bar']
     # a step that needs nothing more never says it
-    seen = run_ui(setup_harness, 'speed', lang=lang, settings=values(lang, **{'second_pass.model': 'cohere-2'}), pick='fast', models=models)
+    seen = run_ui(setup_harness, 'speed', lang=lang, settings=values(lang, **{'asr.model': 'cohere-2'}), pick='fast', models=models)
     assert seen['after']['notice'] is None and seen['after']['checked'] == ['fast']
 
 
 @needs_node
-def test_without_model_routes_the_second_pass_points_to_the_terminal_command(setup_harness):
+def test_without_model_routes_accurate_preset_points_to_the_terminal_command(setup_harness):
     seen = run_ui(setup_harness, 'speed', lang='ko', settings=values('ko'), pick='accurate')
     assert seen['first']['hint'] is None and seen['after']['notice'] is None and seen['after']['strip'] == []
     assert 'python -m quietclerk.models prefetch' in seen['after']['hint'] and '2.6GB' in seen['after']['hint']

@@ -24,7 +24,7 @@ async function openWorld({lang, screen = 'setup', step = 0, settings, providers 
 }
 
 // The model routes (GET /api/setup/models, POST .../download) with a download that moves a third further at every read.
-// `missing`: the bytes not downloaded yet (only while `second_pass.model` is `only`, if that is given: the models a second pass adds).
+// `missing`: the bytes not downloaded yet (only while `asr.model` is `only`, if that is given).
 // A scenario that does not call this has an engine without the routes: they answer 404.
 function modelRoutes(w, {missing, total, disk = null, state = 'idle', only = null}) {
   w.dl = {state, done: 0};
@@ -35,7 +35,7 @@ function modelRoutes(w, {missing, total, disk = null, state = 'idle', only = nul
       if (w.dl.done >= total) w.dl.state = 'done';
     }
     const have = w.dl.state === 'done';
-    const need = only && w.saved['second_pass.model'] !== only ? 0 : missing;
+    const need = only && w.saved['asr.model'] !== only ? 0 : missing;
     return reply(200, {items: [{role: 'diarize', repo: 'org/diarize', present: have, bytes: total}], missing_bytes: have ? 0 : need,
       download: {state: w.dl.state, done_bytes: w.dl.done, total_bytes: total, error: null}});
   };

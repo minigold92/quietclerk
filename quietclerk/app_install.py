@@ -122,8 +122,8 @@ class AppAdapter(install.MacAdapter):
                       'import mlx.core, starlette, uvicorn, yaml, jinja2; import quietclerk.cli'])
 
     def check_models(self, venv, source, settings=None):
-        stage('없는 모델만 받습니다(기본 약 2.4GB, 2차 받아쓰기를 Cohere 2로 켜면 약 5.0GB, Qwen3를 고르면 약 5.6GB)',
-              'Downloads only missing model files (about 2.4 GB by default; about 5.0 GB with Cohere 2 as the second pass, about 5.6 GB with Qwen3)')
+        stage('설정에 필요한 모델의 빠진 파일만 받습니다(기본 모델 약 2.4GB, 정확하게 프리셋 약 4.4GB).',
+              'Downloads only missing files for your settings (about 2.4 GB for the default models; 4.4 GB for the Accurate preset).')
         env = {'env': os.environ | {'MACOSX_DEPLOYMENT_TARGET': '14.0', 'QC_SETTINGS': str(settings)}} if settings else {}
         python = str(venv / 'bin/python')
         fetch = [python, '-I', '-m', 'quietclerk.models', 'prefetch', '--app-progress']

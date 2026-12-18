@@ -1,5 +1,19 @@
 # Changelog / 변경 기록
 
+## Unreleased
+
+### 한국어
+
+- '정확하게'는 Cohere Transcribe 2(2.6GB)로 첫 받아쓰기를 합니다. Nano 기본값은 그대로이며, '빠르게'와 '균형'에서도 Nano를 씁니다. 세 프리셋 모두 2차 받아쓰기를 끕니다.
+- 고급 설정에서 첫 받아쓰기와 2차 받아쓰기에 Cohere 2를 동시에 고르면 저장하지 않습니다. 첫 모델을 바꿔도 화자 분리·언어 감지 결과는 재사용합니다.
+- 필요한 고정 버전의 모델 파일을 일부만 받았다면 설치 점검과 설정에서 없는 모델로 표시합니다. 받기를 누르면 빠진 파일을 채웁니다.
+
+### English
+
+- Accurate uses Cohere Transcribe 2 (2.6 GB) for the first transcription. Nano remains the default and is still used by Fast and Balanced. All three presets turn off the second pass.
+- Advanced settings won't save Cohere 2 for both passes. Switching the first model keeps the speaker separation and language detection results.
+- Setup and installation checks mark partial snapshots as missing. Downloading fills in the missing files for the pinned model version.
+
 ## 0.0.17
 
 ### 한국어

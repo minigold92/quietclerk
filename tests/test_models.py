@@ -178,23 +178,6 @@ def test_worker_rejects_malformed_audio(tmp_path, capsys):
     assert json.loads(capsys.readouterr().err)['error'] == 'AudioDecodeError'
 
 
-def test_model_identity_uses_cache_commit(tmp_path, monkeypatch):
-    import sys
-    from types import SimpleNamespace
-    from quietclerk.backends.mlx import model_snapshot
-    revision = 'b' * 40
-    snapshot = tmp_path / 'snapshots' / revision
-    calls = []
-    def cached(repo, **kwargs):
-        calls.append((repo, kwargs))
-        return str(snapshot)
-    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(snapshot_download=cached))
-    path, identity = model_snapshot('test/model')
-    assert identity == 'test/model@' + revision
-    assert path == snapshot
-    assert calls == [('test/model', {'local_files_only': True})]
-
-
 def test_stage_rejects_worker_revision_mismatch(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from quietclerk.stages import models
@@ -241,7 +224,7 @@ def test_worker_language_json_without_model_inference(tmp_path, capsys, mode, se
 def test_backend_model_ids_resolve_without_loading(monkeypatch, tmp_path):
     from quietclerk.backends import mlx
     calls = []
-    def snapshot(repo, revision=None):
+    def snapshot(repo):
         calls.append(repo)
         return tmp_path, repo + '@' + 'c' * 40
     monkeypatch.setattr(mlx, 'model_snapshot', snapshot)

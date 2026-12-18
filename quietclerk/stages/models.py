@@ -41,8 +41,7 @@ def _params(name, ctx):
                        'language.default': ctx.settings.get('language.default', 'ko'), 'sampling_rule': 1})
     elif name in ('transcribe', 'second_pass'):
         params['language'] = context_language(ctx)
-        cohere = ((asr_model(ctx.settings) == 'cohere-nano') if name == 'transcribe'
-                  else second_pass_model(ctx.settings) == 'cohere-2')
+        cohere = (asr_model(ctx.settings) != 'qwen3' if name == 'transcribe' else second_pass_model(ctx.settings) == 'cohere-2')
         # Cohere takes no word list: its text does not change with the terms, so they stay out of its cache key.
         params.update({**({} if cohere else {'vocabulary.terms': vocabulary(ctx.settings)}),
                        'vocabulary.replace': replacements(ctx.settings),
@@ -50,7 +49,7 @@ def _params(name, ctx):
                        'token_budget': {'per_sec': 16, 'overhead': 32},
                        'chunk_max_sec': 60.0 if name == 'transcribe' else 30.0})
         if name == 'transcribe':
-            # The model roles in `models` already tell the two apart; a Qwen3 run keeps its previous cache key.
+            # The roles in `models` distinguish all three choices; Nano and Qwen3 retain their previous keys.
             params.update({'chunk_max_sec': 60.0, 'chunk_rule_version': 2})
             params.update({'cohere': {'language': params['language'], 'transcript_mode': 'verbatim',
                                       'word_timestamps': True, 'retry_chunk_sec': 15,
