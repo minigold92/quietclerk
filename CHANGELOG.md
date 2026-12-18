@@ -1,15 +1,17 @@
 # Changelog / 변경 기록
 
-## Unreleased
+## 0.0.18
 
 ### 한국어
 
+- 받아쓰기 모델에 **Cohere Transcribe 2**(`asr.model = "cohere-2"`)를 고를 수 있습니다. 근거(2026-12-18, MacBook M3 Max, 실제 한국어 회의 4개 2시간 25분, 엔진의 받아쓰기 경로 그대로): 클로바 전사본 대비 글자 오류율 Nano 14.2% → Cohere 2 12.2%, 삼성 대비 17.1% → 16.5%이고 4개 회의 모두 Cohere 2가 낮았습니다. 처리 시간은 약 2배, 메모리는 약 5GB입니다. 예전 시험에서 Cohere 2가 같은 단어를 509번 반복하던 구간은 반복 감지·15초 조각 재시도로 사라졌습니다(최대 5번 연속).
 - '정확하게'는 Cohere Transcribe 2(2.6GB)로 첫 받아쓰기를 합니다. Nano 기본값은 그대로이며, '빠르게'와 '균형'에서도 Nano를 씁니다. 세 프리셋 모두 2차 받아쓰기를 끕니다.
 - 고급 설정에서 첫 받아쓰기와 2차 받아쓰기에 Cohere 2를 동시에 고르면 저장하지 않습니다. 첫 모델을 바꿔도 화자 분리·언어 감지 결과는 재사용합니다.
 - 필요한 고정 버전의 모델 파일을 일부만 받았다면 설치 점검과 설정에서 없는 모델로 표시합니다. 받기를 누르면 빠진 파일을 채웁니다.
 
 ### English
 
+- **Cohere Transcribe 2** can be chosen as the transcription model (`asr.model = "cohere-2"`). Evidence (2026-12-18, MacBook M3 Max, four real Korean meetings, 2 h 25 min, through the engine's own path): character error rate against the CLOVA transcripts 14.2% with Nano vs 12.2% with Cohere 2, against Samsung 17.1% vs 16.5%, lower on all four meetings; about twice the time and about 5 GB of memory. The stretch where an earlier test repeated one word 509 times is gone with the loop check and 15-second retry (at most 5 in a row).
 - Accurate uses Cohere Transcribe 2 (2.6 GB) for the first transcription. Nano remains the default and is still used by Fast and Balanced. All three presets turn off the second pass.
 - Advanced settings won't save Cohere 2 for both passes. Switching the first model keeps the speaker separation and language detection results.
 - Setup and installation checks mark partial snapshots as missing. Downloading fills in the missing files for the pinned model version.
