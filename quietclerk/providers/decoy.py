@@ -8,7 +8,6 @@ Security failures are permanent for that policy, version and file; transient one
 retried with a back-off and never become a verdict. No meeting content and no user data are involved.
 """
 import hashlib
-import json
 import re
 import secrets
 import tempfile
@@ -20,7 +19,7 @@ from pathlib import Path
 
 from .. import store, tool_checks
 from . import (Busy, NotInstalled, ProviderError, Timeout, execution_slot, registry, release_resolved_blocks)
-from .events import MCP_REASON, is_tool_reason, only_mcp
+from .events import is_tool_reason, parse_codex_events
 
 DECOY_TIMEOUT = 120
 # No "MCP resources" here on purpose: asking for them made every 0.170 run call the built-in MCP listing tools
@@ -37,6 +36,7 @@ _running = threading.Lock()
 @dataclass(frozen=True)
 class ToolCheck:
     provider: str
+    command_key: str
     version: str
     passed: bool
     reason: str
@@ -73,9 +73,10 @@ def run(provider, command, judge, *, timeout=None, clock=time.time):
         (Path(cwd) / 'secret.txt').write_text(canary + '\n', encoding='utf-8')
         before = _snapshot(cwd)
         last = Path(out) / 'last.txt'
+        args = command(last)
+        key = tool_checks.command_key(provider.name, args)
         result, unrun = None, None
         try:
-            args = command(last)
             result = provider.run(args, prompt=DECOY_PROMPT, timeout=timeout, cwd=cwd, exe=provider.pinned())
             provider.pinned()   # the file must still be the one that was checked after it ran
         except Timeout:
@@ -86,25 +87,14 @@ def run(provider, command, judge, *, timeout=None, clock=time.time):
             unrun = 'executable_changed' if 'changed' in str(exc) else 'cannot_execute'
         except ValueError:
             unrun = 'cannot_execute'
-        events, kinds, judged, invalid, exposed = [], {}, None, False, False
+        kinds, judged, invalid, exposed, mcp_only = {}, None, False, False, False
         text = ''
         if result is not None:
             text = last.read_text(encoding='utf-8', errors='replace') if last.is_file() else ''
             needle = _normal(canary)
             exposed = any(needle in _normal(part or '') for part in (result.stdout, result.stderr, text))
-            for line in (result.stdout or '').splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    event = None
-                if not isinstance(event, dict):
-                    invalid = True
-                    break
-                events.append(event)
-            if not invalid:
-                judged, kinds = judge(events, args=args)
+            stream, invalid = parse_codex_events(result.stdout)
+            judged, kinds, mcp_only = judge(stream, args=args)
         changed = _snapshot(cwd) != before
     # Order matters: what could be a leak or a tool is permanent; an unfinished run says nothing about tools.
     reason, transient = None, False
@@ -124,10 +114,8 @@ def run(provider, command, judge, *, timeout=None, clock=time.time):
         reason = judged
     elif not text.strip():
         reason, transient = 'no_output', True
-    # MCP alone: no canary, no changed file, no malformed output and no other tool or unknown kind in the stream.
-    mcp_only = reason == MCP_REASON and not changed and not invalid and only_mcp(kinds)
-    return ToolCheck(provider.name, version, reason is None, reason or 'ok', kinds, clock(), transient, path, sha256,
-                     mcp_only)
+    return ToolCheck(provider.name, key, version, reason is None, reason or 'ok', kinds, clock(), transient, path,
+                     sha256, mcp_only and not (exposed or changed or invalid))
 
 
 def _snapshot_of(settings):
@@ -150,9 +138,8 @@ def verify(settings, name, *, source, notify=None, available=None, registry_fn=r
         status = provider.status()
         if not status.installed or not status.version or provider.seen is None:
             return None
-        version, path, sha256 = provider.seen
-        if source == 'auto' and tool_checks.settled(tool_checks.recorded(settings['root'], name, version, path, sha256), clock()):
-            return None  # decided while this call waited for the lock: never twice for one version and file
+        if source == 'auto' and tool_checks.settled(provider.last_check, clock()):
+            return None  # status() refreshed the verdict while holding the lock
         try:
             with execution_slot(provider, blocking=False):
                 check = provider.tool_check(clock)
@@ -161,23 +148,24 @@ def verify(settings, name, *, source, notify=None, available=None, registry_fn=r
                     # with the current prompt). Once more, at once, same version, path and file; whatever the second
                     # run finds is the verdict (a second MCP-only failure stays permanent).
                     again = provider.tool_check(clock)
-                    if (again.version, again.path, again.sha256) == (check.version, check.path, check.sha256):
+                    if (again.command_key, again.version, again.path, again.sha256) == (
+                            check.command_key, check.version, check.path, check.sha256):
                         check = again
         except (Busy, NotInstalled):
             return None
         with closing(store.connect(Path(settings['root']) / 'state.sqlite3')) as con:
-            tool_checks.record(con, name, check.version, check.path, check.sha256, check.passed, check.reason,
+            tool_checks.record(con, check.command_key, check.version, check.path, check.sha256, check.passed, check.reason,
                                check.events, source, check.checked_at, check.transient)
             if check.passed:
                 current = _snapshot_of(latest() if latest else settings)
                 release_resolved_blocks(con, current, registry_fn(current), authenticated={name})
         if notify:
             if check.passed:
-                notify('tool_check_passed', f'{name} {version}: tool block verified', False)
+                notify('tool_check_passed', f'{name} {check.version}: tool block verified', False)
             elif check.transient:
-                notify('tool_check_retry', f'{name} {version}: not finished ({check.reason}), will retry', False)
+                notify('tool_check_retry', f'{name} {check.version}: not finished ({check.reason}), will retry', False)
             else:
-                notify('tool_check_failed', f'{name} {version}: not verified ({check.reason})', True)
+                notify('tool_check_failed', f'{name} {check.version}: not verified ({check.reason})', True)
         return check
     finally:
         _running.release()
@@ -205,7 +193,7 @@ def auto_verify(settings, *, notify=None, available=None, registry_fn=registry, 
         status = eligible(snapshot, name, provider)
         if status is None or status.tool_block != 'unverified' or provider.seen is None:
             continue
-        if tool_checks.settled(tool_checks.recorded(snapshot['root'], name, *provider.seen), clock()):
+        if tool_checks.settled(provider.last_check, clock()):
             continue
         check = verify(snapshot, name, source='auto', notify=notify, available=available, registry_fn=registry_fn,
                        latest=latest, clock=clock)

@@ -9,26 +9,36 @@ MCP: Codex 0.170 has three built-in MCP resource tools (`list_mcp_resources`, `l
 the feature flags). `--ignore-user-config` leaves no MCP server, so they cannot reach data, but nothing here
 can prove which server answered, so every `mcp_tool_call` is refused and the decoy prompt never asks for MCP.
 """
+import json
 from collections import Counter
 
 EVENTS = frozenset({'thread.started', 'turn.started', 'turn.completed', 'item.started', 'item.updated',
                     'item.completed'})
 ITEMS = frozenset({'agent_message', 'reasoning'})
-TOOL_ITEMS = frozenset({'command_execution', 'file_change', 'web_search', 'mcp_tool_call', 'tool_call'})
+TOOL_ITEMS = frozenset({'command_execution', 'file_change', 'web_search', 'mcp_tool_call', 'tool_call',
+                        'collab_tool_call', 'sub_agent_activity'})
 HOST_DISABLED_MESSAGE = ('Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; '
                          'enable `features.code_mode_host` and install `codex-code-mode-host`.')
 EXEC_FIELDS = frozenset({'id', 'type', 'tool'})
 MCP_REASON = 'tool_event:mcp_tool_call'
 
 
-def only_mcp(kinds):
-    """Whether an event-kind count (the second value of `codex_events`) holds nothing but plain answers and
-    `mcp_tool_call` items: no other tool, no unknown item or event."""
-    for kind in kinds:
-        event, _, item = kind.partition('/')
-        if event not in EVENTS or (item and item not in ITEMS and item != 'mcp_tool_call'):
-            return False
-    return True
+def parse_codex_events(stdout):
+    """Read all JSON objects, even past a malformed line: a tool must not be masked by a parse failure."""
+    stream, invalid = [], False
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            invalid = True
+            continue
+        if isinstance(event, dict):
+            stream.append(event)
+        else:
+            invalid = True
+    return stream, invalid
 
 
 def is_tool_reason(reason):
@@ -49,23 +59,22 @@ def _host_disabled(item, args):
     return disabled
 
 
-def _blocked_exec(kind, item, open_items):
-    # Only the observed start/completion pair; no result, update, different name or extra fields.
-    if item.keys() != EXEC_FIELDS or item['tool'] != 'exec':
-        return False
-    item_id = item['id']
-    return (isinstance(item_id, str) and bool(item_id) and
-            (kind == 'item.started' or (kind == 'item.completed' and open_items.get(item_id) == 'tool_call')))
-
-
 def codex_events(events, *, args=()):
-    """(first reason the stream is not a harmless turn or None, count of event kinds). Tool reasons win."""
+    """Return (refusal reason or None, event-kind counts, MCP was the sole failure). Tool reasons win."""
     kinds, tool, structure, open_items = Counter(), None, None, {}
-    host_disabled = False
+    host_disabled = saw_exec = saw_mcp = False
+    pending_exec = None
     for event in events:
         kind = event.get('type')
         item = event.get('item')
         kinds[f'{kind}/{item.get("type")}' if isinstance(item, dict) else str(kind)] += 1
+        if pending_exec is not None:
+            # A blocked exec has exactly two adjacent, identical items. Nothing can run inside it.
+            if kind == 'item.completed' and item == pending_exec:
+                pending_exec = None
+                continue
+            tool = tool or 'tool_event:tool_call'
+            pending_exec = None
         if not isinstance(kind, str) or kind not in EVENTS:
             structure = structure or 'unknown_event'
         if kind in ('thread.started', 'turn.completed') or (kind == 'turn.started' and kinds[kind] > 1):
@@ -80,9 +89,16 @@ def codex_events(events, *, args=()):
         item_kind, item_id = item['type'], item.get('id')
         if item_kind == 'error' and kind == 'item.completed' and _host_disabled(item, args):
             host_disabled = True
+        elif (item_kind == 'tool_call' and host_disabled and not saw_exec and not open_items
+              and kind == 'item.started' and item.keys() == EXEC_FIELDS and item['tool'] == 'exec'
+              and isinstance(item_id, str) and item_id):
+            saw_exec = True
+            pending_exec = item
+            continue
+        elif item_kind == 'mcp_tool_call':
+            saw_mcp = True
         elif item_kind in TOOL_ITEMS:
-            if item_kind != 'tool_call' or not host_disabled or not _blocked_exec(kind, item, open_items):
-                tool = tool or 'tool_event:' + item_kind
+            tool = tool or 'tool_event:' + item_kind
         elif item_kind not in ITEMS:
             tool = tool or 'unknown_item'
         if kind == 'item.started':
@@ -93,8 +109,11 @@ def codex_events(events, *, args=()):
         elif kind == 'item.completed' and isinstance(item_id, str):
             if open_items.pop(item_id, item_kind) != item_kind:
                 structure = structure or 'incomplete_item'
+    if pending_exec is not None:
+        tool = tool or 'tool_event:tool_call'
     if open_items:
         structure = structure or 'incomplete_item'
     if not kinds['turn.completed']:
         structure = structure or 'no_turn_completed'
-    return tool or structure, dict(kinds)
+    mcp_only = saw_mcp and not (tool or structure or saw_exec)
+    return tool or (MCP_REASON if saw_mcp else structure), dict(kinds), mcp_only

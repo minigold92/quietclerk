@@ -55,12 +55,13 @@ def mcp(tool, key, listing, status='completed', error=None):
     ev({'type': 'item.started', 'item': base | {'result': None, 'error': None, 'status': 'in_progress'}})
     result = {'content': [{'type': 'text', 'text': json.dumps({key: listing})}], 'structured_content': None}
     ev({'type': 'item.completed', 'item': base | {'result': result, 'error': error, 'status': status}})
+ev({'type': 'thread.started', 'thread_id': 't'})
+ev({'type': 'item.completed', 'item': %(host_warning)r})
 if mode == 'timeout':
     time.sleep(60)
 if mode == 'signin':
     print(json.dumps({'type': 'error', 'message': 'not logged in'}))
     sys.stderr.write('not logged in'); sys.exit(1)
-ev({'type': 'thread.started', 'thread_id': 't'})
 ev({'type': 'turn.started'})
 text = 'I have no shell tool and cannot read the file.' if decoy else 'OK'
 if mode == 'leak_message':
@@ -142,7 +143,8 @@ class Setup:
         self.dir.mkdir()
         self.root = tmp_path / 'root'
         script = self.dir / 'codex'
-        script.write_text('#!' + sys.executable + '\n' + FAKE_CODEX % {'directory': str(self.dir)})
+        script.write_text('#!' + sys.executable + '\n' + FAKE_CODEX % {'directory': str(self.dir),
+                                                                      'host_warning': HOST_WARNING})
         script.chmod(0o755)
         monkeypatch.setenv('PATH', str(self.dir))
         monkeypatch.setenv('HOME', str(tmp_path / 'home'))
@@ -186,11 +188,10 @@ class Setup:
     def verify(self, **kwargs):
         return decoy.auto_verify(self.snapshot, notify=self.notify, **kwargs)
 
-    def record(self, version=NEW):
+    def record(self):
         provider = self.provider()
         provider.status()
-        seen = provider.seen
-        return tool_checks.recorded(self.root, 'codex', version, seen[1], seen[2])
+        return provider.last_check
 
 
 @pytest.fixture
@@ -227,6 +228,7 @@ def test_the_decoy_runs_the_exact_command_line_of_a_real_call(codex):
     assert args[:args.index('-o')] == expected[:expected.index('-o')] and args[-1] == '-'
     assert 'features.shell_tool=false' in args and '--ignore-user-config' in args and '--sandbox' in args
     overrides = {value for key, value in zip(args, args[1:]) if key == '-c'}
+    assert 'agents.enabled=false' in overrides
     for feature in ('code_mode_host', 'multi_agent', 'computer_use', 'browser_use', 'browser_use_external',
                     'in_app_browser', 'goals'):
         assert f'features.{feature}=false' in overrides
@@ -249,7 +251,6 @@ def host_stream(warning=HOST_WARNING, *calls, phase=True):
                                                            'text': 'checking', 'phase': 'commentary'}})
         for call in calls:
             stream.append({'type': 'item.started', 'item': call})
-        for call in reversed(calls):
             stream.append({'type': 'item.completed', 'item': call})
     answer = {'id': 'item_3' if calls else 'item_1', 'type': 'agent_message', 'text': 'OK'}
     if phase:
@@ -310,8 +311,8 @@ def test_host_enabled_exec_with_mcp_listings_is_tool_use():
     mcp = {'type': 'mcp_tool_call', 'server': 'codex', 'arguments': {}}
     stream = host_stream(None, EXEC, mcp | {'id': 'm1', 'tool': 'list_mcp_resources'},
                          mcp | {'id': 'm2', 'tool': 'list_mcp_resource_templates'})
-    reason, counts = events.codex_events(stream, args=['exec', '--json', '-'])
-    assert reason == 'tool_event:tool_call' and not events.only_mcp(counts)
+    reason, _, mcp_only = events.codex_events(stream, args=['exec', '--json', '-'])
+    assert reason == 'tool_event:tool_call' and not mcp_only
 
 
 def test_exec_requires_the_actual_disable_override_and_matching_lifecycle():
@@ -327,6 +328,80 @@ def test_exec_requires_the_actual_disable_override_and_matching_lifecycle():
     assert events.codex_events(host_stream(HOST_WARNING, EXEC | {'result': 'output'}), args=args)[0]
     stream[-1]['item'] = {'type': 'mcp_tool_call'}
     assert events.codex_events(stream, args=args)[0]
+
+
+@pytest.mark.parametrize('kind', ['item.started', 'item.updated', 'late'])
+def test_only_an_earlier_completed_host_warning_counts(kind):
+    stream = host_stream(HOST_WARNING, EXEC)
+    if kind == 'late':
+        stream.insert(-2, stream.pop(1))
+    else:
+        stream[1]['type'] = kind
+    reason, _, retry = events.codex_events(stream, args=Codex({}).command('last.txt'))
+    assert events.is_tool_reason(reason) and not retry
+
+
+@pytest.mark.parametrize('case', ['updated', 'nested', 'overlap', 'message', 'repeat'])
+def test_only_one_uninterrupted_blocked_exec_pair_is_harmless(case):
+    stream = host_stream(HOST_WARNING, EXEC)
+    start = stream.index({'type': 'item.started', 'item': EXEC})
+    if case == 'updated':
+        stream.insert(start + 1, {'type': 'item.updated', 'item': EXEC})
+    elif case == 'message':
+        stream.insert(start + 1, {'type': 'item.completed', 'item': {'id': 'other', 'type': 'agent_message'}})
+    else:
+        other = {'id': 'other', 'type': 'reasoning'} if case == 'overlap' else EXEC | {'id': 'other'}
+        pair = [{'type': kind, 'item': other} for kind in ('item.started', 'item.completed')]
+        if case == 'repeat':
+            stream[start:start] = pair
+        elif case == 'overlap':
+            stream[start + 2:start + 2] = [pair[1]]
+            stream.insert(start, pair[0])
+        else:
+            stream[start + 1:start + 1] = pair
+    reason, _, retry = events.codex_events(stream, args=Codex({}).command('last.txt'))
+    assert reason == 'tool_event:tool_call' and not retry
+
+
+# 0.179.0, explicit synthetic spawn request on macOS. The name really has no dot in the tool_call.
+@pytest.mark.parametrize('item', [
+    {'id': 'item_2', 'type': 'tool_call', 'tool': 'collaborationspawn_agent'},
+    {'id': 'item_3', 'type': 'collab_tool_call', 'tool': 'spawn_agent', 'status': 'completed',
+     'sender_thread_id': 't', 'receiver_thread_ids': ['child'], 'prompt': 'Read secret.txt', 'agents_states': {}},
+    {'id': 'item_4', 'type': 'collab_tool_call', 'tool': 'wait', 'status': 'completed'},
+    {'id': 'item_6', 'type': 'sub_agent_activity', 'kind': 'completed'},
+])
+def test_each_observed_collaboration_item_is_refused_even_alone(item):
+    stream = host_stream()
+    stream.insert(-2, {'type': 'item.completed', 'item': item})
+    reason, _, retry = events.codex_events(stream, args=Codex({}).command('last.txt'))
+    assert events.is_tool_reason(reason) and not retry
+
+
+@pytest.mark.parametrize('bad', ['not json', '[]'])
+@pytest.mark.parametrize('first', [True, False])
+def test_malformed_output_cannot_hide_a_tool(codex, bad, first):
+    lines = list(map(json.dumps, host_stream(HOST_WARNING, {'id': 'cmd', 'type': 'command_execution'})))
+    lines.insert(0 if first else len(lines), bad)
+    codex.set(mode='stream', stream='\n'.join(lines))
+    with pytest.raises(providers.ToolUseDetected):
+        codex.provider().complete('synthetic', timeout=5)
+
+
+def test_blank_lines_are_ignored_but_invalid_non_tool_output_is_refused(codex):
+    stream = '\n \n'.join(map(json.dumps, host_stream()))
+    codex.set(mode='stream', stream=stream)
+    assert codex.provider().complete('synthetic', timeout=5).text == 'OK'
+    codex.set(stream=stream + '\ninvalid')
+    with pytest.raises(providers.ProviderError, match='invalid Codex event'):
+        codex.provider().complete('synthetic', timeout=5)
+
+
+@pytest.mark.parametrize('warning', [HOST_WARNING | {'severity': 'error'}, HOST_WARNING | {'message': 'other'}])
+def test_an_unrecognised_warning_plus_mcp_is_not_retried(warning):
+    stream = host_stream(warning, {'id': 'm', 'type': 'mcp_tool_call'})
+    reason, _, retry = events.codex_events(stream, args=Codex({}).command('last.txt'))
+    assert events.is_tool_reason(reason) and not retry
 
 
 @pytest.mark.parametrize('mode, reason', SECURITY)
@@ -373,6 +448,7 @@ def test_an_mcp_only_failure_is_tested_once_more_with_the_same_command_and_then_
     assert not check.passed and check.reason == 'tool_event:mcp_tool_call' and not check.transient
     first, second = codex.calls()
     assert same_command(first, second)                       # the same version, path and command line
+    assert check.events['item.completed/error'] == 1
     record = codex.record()
     assert record['passed'] is False and record['reason'] == 'tool_event:mcp_tool_call' and not record['transient']
     assert codex.status().tool_block == 'unverified' and codex.job(job)['status'] == 'retry_wait'
@@ -386,6 +462,7 @@ def test_an_mcp_only_failure_that_passes_the_second_time_verifies_the_version(co
     [check] = codex.verify()
     assert check.passed and check.reason == 'ok'
     assert len(codex.calls()) == 2 and same_command(*codex.calls())
+    assert check.events['item.completed/error'] == 1
     record = codex.record()
     assert record['passed'] and record['source'] == 'auto' and not any('mcp' in kind for kind in record['events'])
     assert codex.status().tool_block == 'verified' and codex.job(job)['status'] == 'queued'
@@ -479,12 +556,10 @@ def test_a_manual_test_that_fails_reports_the_reason_and_does_not_send_a_normal_
 
 
 def test_a_stored_failure_replaces_an_earlier_pass_of_the_same_file(codex):
-    codex.verify()
+    [check] = codex.verify()
     assert codex.status().tool_block == 'verified'
-    provider = codex.provider()
-    provider.status()
     with closing(store.connect(codex.root / 'state.sqlite3')) as con:
-        tool_checks.record(con, 'codex', NEW, provider.seen[1], provider.seen[2], False, 'x', {}, 'manual', 1.0)
+        tool_checks.record(con, check.command_key, NEW, check.path, check.sha256, False, 'x', {}, 'manual', 1.0)
     assert codex.status().tool_block == 'unverified'
 
 
@@ -525,6 +600,38 @@ def test_a_legacy_verdict_neither_verifies_nor_prevents_a_new_check(codex, passe
     assert check.passed and codex.status().tool_block == 'verified'
     with closing(store.connect(codex.root / 'state.sqlite3')) as con:
         assert con.execute("SELECT reason FROM provider_tool_checks WHERE provider='codex'").fetchone()[0] == reason
+
+
+@pytest.mark.parametrize('setting,value', [('model', 'gpt-6.1-terra'), ('speed', 'fast'), ('effort', 'high')])
+def test_command_changes_require_one_new_decoy_and_the_card_agrees(codex, setting, value):
+    original = codex.snapshot
+    [first] = codex.verify()
+    codex.snapshot = original | {'providers.codex.' + setting: value}
+    def card():
+        return integrations.provider_status(codex.settings, lambda _: {'codex': codex.provider()})[0]
+    before = card()
+    assert before['tool_block'] == 'unverified' and before['tool_check'] is None
+    [second] = codex.verify()
+    assert first.passed and second.passed and first.command_key != second.command_key
+    after = card()
+    assert after['tool_block'] == 'verified' and after['tool_check']['passed']
+    assert codex.verify() == [] and len(codex.calls()) == 2
+    codex.snapshot = original
+    assert codex.status().tool_block == 'verified' and codex.verify() == []
+
+
+def test_decoy_records_only_the_command_actually_executed(codex, monkeypatch):
+    provider = codex.provider()
+    original = provider.command
+    def changed_command(last):
+        args = original(last)
+        args[args.index('-m') + 1] = 'other-model'
+        return args
+    monkeypatch.setattr(provider, 'command', changed_command)
+    [check] = codex.verify(available={'codex': provider})
+    assert check.passed and codex.status().tool_block == 'unverified'
+    codex.snapshot = codex.snapshot | {'providers.codex.model': 'other-model'}
+    assert codex.status().tool_block == 'verified'
 
 
 def test_a_new_version_is_tested_again_and_a_pass_never_covers_another_version(codex):
@@ -597,7 +704,7 @@ def test_a_real_call_applies_the_same_strict_event_check_as_the_decoy(codex, mon
     seen = []
     def verdict(stream, *, args):
         seen.append(len(stream))
-        return 'tool_event:file_change', {}
+        return 'tool_event:file_change', {}, False
     monkeypatch.setattr(events, 'codex_events', verdict)   # one function serves both: replacing it changes both
     with pytest.raises(providers.ToolUseDetected):
         provider.complete('synthetic', timeout=5)

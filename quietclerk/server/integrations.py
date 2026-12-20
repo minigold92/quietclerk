@@ -11,7 +11,7 @@ from dataclasses import asdict
 from contextlib import closing
 from pathlib import Path
 
-from .. import backfill, providers, store, syncthing, tool_checks
+from .. import backfill, providers, store, syncthing
 from ..providers import cli, decoy
 
 
@@ -106,9 +106,8 @@ def provider_status(settings, registry=providers.registry):
     items = []
     for name, provider in registry(settings.snapshot()).items():
         status = provider.status()
-        seen = getattr(provider, 'seen', None)   # (version, real path, sha256) of the file the status was read from
         items.append({'name': name, **asdict(status), 'endpoint_class': provider.endpoint_class(),
-                      'tool_check': tool_checks.recorded(settings.root, name, *seen) if seen else None})
+                      'tool_check': getattr(provider, 'last_check', None)})
     return items
 
 

@@ -1,8 +1,8 @@
 """Persistent record of decoy tool-block checks (contract 8.5).
 
-A row binds one verdict to what was actually tested: the provider and command policy, the full version string (suffixes such as
-`-beta.1` included, never normalised), the real path of the executable and the SHA-256 of that file. A
-different version, path or file content has no row, so it is simply not verified.
+A row binds one verdict to what was actually tested: the provider and command arguments, the full version
+string (suffixes such as `-beta.1` included), the real path of the executable and the SHA-256 of that file.
+A different command, version, path or file content has no row, so it is simply not verified.
 
 Two kinds of failure are kept apart. A security failure (canary exposed, a tool or unknown event, a changed
 working directory) is permanent for that exact version and file. A transient failure (exit code, timeout, no
@@ -10,6 +10,7 @@ output: sign-in, rate limit, network) is not a verdict: it only schedules the ne
 back-off. The row holds the verdict, a reason code and event-kind counts, never a response body.
 Reading it never creates a database: a provider status read must not write files.
 """
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -20,10 +21,12 @@ SOURCES = ('auto', 'manual')
 BACKOFF = (30 * 60, 2 * 3600, 6 * 3600)   # after the 1st, 2nd and 3rd transient failure; 6 h from then on
 
 
-def _provider_key(provider):
-    # Bump the suffix when the tool-blocking command or its verdict rules change. Namespace the existing key
-    # so a rollback cannot mistake a new pass for a pass of the old command (and vice versa).
-    return 'codex@2' if provider == 'codex' else provider
+def command_key(provider, args):
+    """Bind a check to the exact argv, except for the fresh temporary output path on each invocation."""
+    normalized = args.copy()
+    normalized[args.index('-o') + 1] = '<output>'
+    encoded = json.dumps(normalized, separators=(',', ':')).encode('utf-8')
+    return provider + '@' + hashlib.sha256(encoded).hexdigest()
 
 
 def backoff(attempts):
@@ -47,7 +50,6 @@ def ensure_schema(con):
 def record(con, provider, version, path, sha256, passed, reason, events, source, checked_at, transient=False):
     if source not in SOURCES or (passed and transient):
         raise ValueError(source)
-    provider = _provider_key(provider)
     with transaction(con):
         row = con.execute('SELECT attempts,transient FROM provider_tool_checks WHERE provider=? AND version=? '
                           'AND path=? AND sha256=?', (provider, version, path, sha256)).fetchone()
@@ -66,7 +68,6 @@ def recorded(root, provider, version, path, sha256):
     """The stored verdict for exactly this version, file path and file content, or None (also: no database)."""
     if not root or not version or not path or not sha256:
         return None
-    provider = _provider_key(provider)
     database = Path(root) / 'state.sqlite3'
     if not database.is_file():
         return None

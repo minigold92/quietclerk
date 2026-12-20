@@ -98,6 +98,7 @@ class CLI:
 
     def status(self):
         self.seen = None
+        self.last_check = None
         try:
             exe = resolved_executable(self.name)   # version, login and later calls all use this one file
             if not exe:
@@ -136,8 +137,9 @@ class Codex(CLI):
         # The old hand-tested minors were checked with a different command. Require a current pass for all.
         if self.seen is None or self.seen[0] != version:
             return 'unverified'
-        row = tool_checks.recorded(self.settings.get('root'), self.name, *self.seen)
-        return 'verified' if row and row['passed'] else 'unverified'
+        key = tool_checks.command_key(self.name, self.command(''))
+        self.last_check = tool_checks.recorded(self.settings.get('root'), key, *self.seen)
+        return 'verified' if self.last_check and self.last_check['passed'] else 'unverified'
 
     def command(self, last):
         """The one command line for every Codex call, including the decoy test (contract 8.5)."""
@@ -149,7 +151,7 @@ class Codex(CLI):
                         'features.image_generation=false', 'features.hooks=false',
                         'features.code_mode_host=false', 'features.multi_agent=false', 'features.computer_use=false',
                         'features.browser_use=false', 'features.browser_use_external=false',
-                        'features.in_app_browser=false', 'features.goals=false'):
+                        'features.in_app_browser=false', 'features.goals=false', 'agents.enabled=false'):
             args += ['-c', setting]
         args += ['-c', 'model_reasoning_effort=' + json.dumps(self.settings.get('providers.codex.effort', 'low'))]
         if self.settings.get('providers.codex.speed', 'standard') == 'fast':
@@ -169,21 +171,15 @@ class Codex(CLI):
             last = Path(cwd) / 'last.txt'
             args = self.command(last)
             result = self.run(args, prompt=prompt, timeout=timeout, cwd=cwd, exe=exe)
-            self.last_events = []
-            for line in result.stdout.splitlines():
-                try:
-                    event = json.loads(line)
-                except ValueError as exc:
-                    raise ProviderError('invalid Codex event') from exc
-                if not isinstance(event, dict):
-                    raise ProviderError('invalid Codex event')
-                self.last_events.append(event)
+            stream, invalid = events.parse_codex_events(result.stdout)
             # The same strict check as the decoy test. A tool or unknown item stops the call whatever the exit
             # code was; a missing turn.completed or an unknown event only counts when the CLI said it succeeded
             # (a failed sign-in prints error events and must stay a sign-in problem).
-            reason, _ = events.codex_events(self.last_events, args=args)
+            reason, _, _ = events.codex_events(stream, args=args)
             if events.is_tool_reason(reason):
                 raise ToolUseDetected()
+            if invalid:
+                raise ProviderError('invalid Codex event')
             if result.returncode or not last.exists():
                 raise failure(result.stderr + result.stdout)
             if reason:
