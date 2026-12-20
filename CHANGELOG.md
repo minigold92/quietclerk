@@ -1,6 +1,6 @@
 # Changelog / 변경 기록
 
-## Unreleased
+## 0.0.20
 
 ### 한국어
 
