@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 
 from . import Availability, AudioDecodeError, ModelMissing, InvalidOutput, validate_output
+from .. import config
+from .beam import CohereDecoder
 from .quality import (bias_terms, clean_rows, has_loop, prune_speakers,
                       token_limit)
 
@@ -59,6 +61,10 @@ def asr_model(settings):
     return (settings or {}).get('asr.model', DEFAULT_ASR)
 
 
+def beam_size(settings):
+    return settings.get('asr.beam_size', config.DEFAULTS['asr.beam_size'])
+
+
 def second_pass_model(settings):
     return (settings or {}).get('second_pass.model', DEFAULT_SECOND_PASS)
 
@@ -82,6 +88,22 @@ def balanced_chunks(samples, sample_rate, max_sec=60):
     """Exactly ceil(duration/max_sec) equal sample ranges; no tiny tail chunks."""
     count = max(1, (samples + sample_rate * max_sec - 1) // (sample_rate * max_sec))
     return [(samples * i // count, samples * (i + 1) // count) for i in range(count)]
+
+
+def quiet_chunks(audio, sr):
+    """Cut 16 kHz mono audio at quiet frame centres, shifting the search back to protect the tail."""
+    import numpy as np
+    first, width = 0, sr // 10
+    while len(audio) - first > 60 * sr:
+        hi = min(first + 60 * sr, len(audio) - 15 * sr)
+        lo = hi - 12 * sr
+        frames = audio[lo:hi].reshape(-1, width)
+        # Same width throughout, so sum of squares has the same minimum as mean square.
+        energies = np.einsum('ij,ij->i', frames, frames)
+        last = lo + int(energies.argmin()) * width + width // 2
+        yield first, last
+        first = last
+    yield first, len(audio)
 
 
 def model_snapshot(repo, *, cache=None):
@@ -327,14 +349,15 @@ class MLXBackend:
             capped.extend(piece_capped)
         return rows, capped
 
-    def _transcribe_cohere(self, wav, lang, *, role, chunk_sec=60, words=True):
-        """First pass: word times and 60 s chunks. Second pass: segment rows and 30 s chunks."""
+    def _transcribe_cohere(self, wav, lang, *, role, words=True):
+        """First pass: quiet cuts, beam search and word times. Second pass: greedy 30 s segment rows."""
         from mlx_audio.stt import load
         audio, sr = read_audio(wav)
-        model = load(self._model(role))
+        model = CohereDecoder(load(self._model(role)), beam_size(self.settings) if words else 1)
+        chunks = quiet_chunks(audio, sr) if words else balanced_chunks(len(audio), sr, SECOND_PASS_CHUNK_SEC)
         rows_all, dropped = [], []
         silent = self._silence_check(audio, sr)
-        for index, (first, last) in enumerate(balanced_chunks(len(audio), sr, chunk_sec)):
+        for index, (first, last) in enumerate(chunks):
             chunk = audio[first:last]
             rows, capped, subdivided = self._cohere_piece(model, chunk, sr, lang, 0.0, index, split=True, words=words)
             if has_loop(rows) and not subdivided and len(chunk) > COHERE_SUBCHUNK_SEC * sr:
@@ -346,7 +369,11 @@ class MLXBackend:
             dropped.extend({**r, 'start': r['start'] + first / sr, 'end': r['end'] + first / sr}
                            for r in capped + removed)
         rows_all, removed = clean_rows(smooth_order(rows_all), silent)
-        return {'words': rows_all, 'dropped': sorted(dropped + removed, key=lambda r: r['start'])}
+        result = {'words': rows_all, 'dropped': sorted(dropped + removed, key=lambda r: r['start'])}
+        if model.fallback:
+            self._note('beam_fallback', cause=model.fallback)
+            result['review_reasons'] = ['asr_beam_fallback']
+        return result
 
     def second_pass(self, wav, lang):
         choice = second_pass_model(self.settings)
@@ -358,7 +385,7 @@ class MLXBackend:
             return self._second_pass_whisper(wav, lang)
         # Segment rows, not word times: the second pass is only read as text per time window (transcript.window_text),
         # and without alignment the port's word-alignment errors on repetition loops cannot occur.
-        return self._transcribe_cohere(wav, lang, role='cohere_2', chunk_sec=SECOND_PASS_CHUNK_SEC, words=False)
+        return self._transcribe_cohere(wav, lang, role='cohere_2', words=False)
 
     def _second_pass_whisper(self, wav, lang):
         import mlx_whisper

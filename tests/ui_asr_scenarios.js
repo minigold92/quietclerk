@@ -18,6 +18,18 @@ async function openAsrSettings({lang, settings, locked = []}) {
 }
 
 Object.assign(scenarios, {
+  async beamSize({lang, settings}) {
+    await openAsrSettings({lang, settings});
+    const field = () => q('[data-key="asr.beam_size"]');
+    const input = () => field().querySelector('input');
+    const initial = input().value, label = text(field().querySelector('label'));
+    typeInto(input(), '9');
+    await save();
+    const error = text(field().querySelector('.err-text'));
+    typeInto(input(), '1');
+    await save();
+    return {initial, label, error, saved: savedBodies()};
+  },
   async asrModel({lang, settings}) {
     const w = await openAsrSettings({lang, settings});
     const field = q('[data-key="asr.model"]');

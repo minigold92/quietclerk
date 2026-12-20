@@ -153,7 +153,7 @@ def test_cohere_second_pass_cache_key_ignores_the_word_list_and_follows_replacem
     params = models._params('second_pass', ctx)
     assert 'vocabulary.terms' not in params   # Cohere takes no word list; its text does not change with the terms
     assert params['cohere'] == {'language': 'ko', 'transcript_mode': 'verbatim', 'word_timestamps': False,
-                                'rows': 'segment', 'retry_chunk_sec': 15, 'rule_version': models.COHERE_RULE_VERSION}
+                                'rows': 'segment', 'retry_chunk_sec': 15, 'rule_version': models.COHERE_SECOND_PASS_RULE_VERSION}
     assert params['chunk_max_sec'] == 30.0
     out = keep(tmp_path, 'alt.json', 'second_pass', params)
     ctx.settings['vocabulary.terms'] = ['책마루']

@@ -730,6 +730,9 @@ export async function mount({content}) {
         segField('asr.model', 'f-asr', L('받아쓰기 모델', 'Transcription model'), L('녹음을 글자로 옮기는 첫 단계', 'The first step, from speech to text'), 'rec',
           [['cohere-nano', L('Cohere Nano (빠름)', 'Cohere Nano (fast)')], ['cohere-2', L('Cohere 2 (정확도 우선)', 'Cohere 2 (accuracy first)')],
            ['qwen3', L('Qwen3 (이전 방식)', 'Qwen3 (earlier)')]]),
+        numberField('asr.beam_size', 'f-beam', L('Cohere 빔 크기', 'Cohere beam size'),
+          L('첫 받아쓰기에서 비교할 후보 수예요. 기본은 4, 1이면 매번 가장 유력한 후보만 골라요.',
+            'Candidates to compare on the first pass. The default is 4. Set 1 to take the top choice at each step.'), 'rec', L('1~8', '1–8')),
         segField('second_pass.model', 'f-sp', L('2차 받아쓰기', 'Second pass'), L('교정할 때 참고하는 둘째 받아쓰기', 'A second reading used as a reference when correcting'), 'rec',
           [['off', L('끔 (빠름, 기본)', 'Off (fast, default)')], ['cohere-2', L('Cohere 2 (정확도 우선)', 'Cohere 2 (accuracy first)')],
            ['whisper', L('Whisper (이전 방식)', 'Whisper (earlier)')]]),
@@ -889,6 +892,8 @@ export async function mount({content}) {
       const v = state.draft[key];
       if (['min_duration_sec', 'stable_sec', 'retention.wav_days', 'server.port', MEMO_MIN].includes(key) && typeof v !== 'number') {
         state.errors[key] = L('숫자로 적어 주세요.', 'Enter a whole number.');
+      } else if (key === 'asr.beam_size' && (!Number.isInteger(v) || v < 1 || v > 8)) {
+        state.errors[key] = L('1~8 사이의 정수를 적어 주세요.', 'Enter a whole number from 1–8.');
       } else if (key === MEMO_MIN && (!Number.isInteger(v) || v < MEMO_RANGE[0] || v > MEMO_RANGE[1])) {
         state.errors[key] = L(`${MEMO_RANGE[0]}~${MEMO_RANGE[1]}초 사이로 적어 주세요.`, `Enter ${MEMO_RANGE[0]}–${MEMO_RANGE[1]} seconds.`);
       } else if (key === 'since' && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(v))) {

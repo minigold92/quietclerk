@@ -1096,6 +1096,8 @@ def test_classes_the_word_list_and_review_chips_add_are_styled():
 REASON_WORDS = {
     'asr_dropped': ('받아쓰기에서 환각·반복이 의심되는 구간을 뺐어요. 원음을 확인해 주세요',
                     'Transcription left out parts that looked like hallucination or repetition. Check the recording'),
+    'asr_beam_fallback': ('여러 후보를 비교할 수 없어 한 후보로 받아쓴 구간이 있어요. 원음을 확인해 주세요',
+                          'Some audio was transcribed with just one candidate because comparison was unavailable. Check the recording'),
     'speaker_review': ('화자 구분을 확인해 주세요 (아주 짧은 화자를 합쳤거나, 화자 수가 상한에 닿았거나, 확신이 낮아요)',
                        'Check the speaker labels (tiny speakers were merged, the speaker cap was reached or confidence was low)'),
     'unsupported_owner': ('할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check source’'),
@@ -1109,6 +1111,7 @@ REASON_WORDS = {
 }
 SAME_MEANING = {
     'asr_dropped': (['환각·반복'], ['hallucination', 'repetition']),
+    'asr_beam_fallback': (['한 후보', '원음'], ['one candidate', 'recording']),
     'speaker_review': (['화자', '상한'], ['speaker', 'cap', 'confidence']),
     'unsupported_owner': (['담당', '근거 확인'], ['owner', 'check source']),
     'unsupported_deadline': (['기한', '근거 확인'], ['deadline', 'check source']),
@@ -1180,10 +1183,11 @@ def test_review_reasons_have_sentences_in_both_languages(harness, note_job, lang
 @pytest.mark.parametrize('lang', ['ko', 'en'])
 def test_many_review_reasons_keep_the_engines_flags_in_view(harness, note_job, lang):
     t, i = WORDS[lang], ['ko', 'en'].index(lang)
-    reasons = [*(f'unknown_citation:t{n}' for n in range(30)), *SAME_MEANING, 'type_uncertain']   # 31 missing IDs first, as the engine appends them last
+    reasons = [*(f'unknown_citation:t{n}' for n in range(30)), *SAME_MEANING, 'type_uncertain']
     seen = run_ui(harness, 'minutes', lang=lang, **note_job(reasons))
-    assert seen['count'].lstrip('!') == t['to_check'](37)
-    assert [chip['text'] for chip in seen['chips']] == [reason_sentence(code, i) for code in SAME_MEANING] + [t['more'](31)]   # six shown, the rest counted
+    assert seen['count'].lstrip('!') == t['to_check'](len(reasons))
+    shown = [reason_sentence(code, i) for code in list(SAME_MEANING)[:6]]
+    assert [chip['text'] for chip in seen['chips']] == shown + [t['more'](len(reasons) - 6)]
 
 
 @needs_node

@@ -130,16 +130,32 @@ in settings skips this stage.
 ```
 
 The default is Cohere Transcribe 2 Nano (`asr.model = "cohere-nano"`). **Accurate** in Basic settings uses Cohere
-Transcribe 2 (`asr.model = "cohere-2"`, 2B, 8-bit) and turns off the second pass. Both Cohere models transcribe in
-chunks of at most 60 s and time every word themselves. If a chunk loops on one phrase, it is decoded once more in
-pieces of at most 15 s; any remaining loops are cut and listed. Alignment failures also get a shorter retry. If
-word times still fail, the decoded text is kept with segment times. Neither Cohere model takes a word list, so the
-list goes to correction and a Whisper second pass. The earlier choice (`asr.model = "qwen3"`)
+Transcribe 2 (`asr.model = "cohere-2"`, 2B, 8-bit) and turns off the second pass. Both Cohere models take up to
+60 s at a time. With more than 60 s left, QuietClerk looks back 12 s from the cut limit and cuts in the middle of
+the quietest 100 ms frame. It moves the limit earlier if needed to leave at least 15 s for the end.
+
+On the first pass the model compares up to four candidate paths, then times the words in the chosen one.
+Settings → Advanced → **Cohere beam size** (`asr.beam_size`, 1–8) sets the number of candidates. At 1 the
+model takes the top choice at each step. If a phrase loops or word alignment fails, QuietClerk tries once more
+in equal pieces of at most 15 s with the same setting. It cuts and lists remaining loops and keeps text with
+segment times if word alignment still fails. If beam search is unavailable, it continues with one candidate
+and flags the note for review. No audio is dropped for that reason.
+
+Changing the setting doesn't rerun completed jobs. **Re-summarize only** keeps the previous transcript.
+Use **Redo from scratch** to apply the change. In the [Korean comparison](../README.md#speed-and-accuracy)
+on 2026-12-20 (four meetings, Cohere 2 8-bit, mlx-audio 0.6.10), quiet cuts and beam size 4 reduced mean
+character error against CLOVA/Samsung transcripts from 12.21/16.54% to 11.66/16.16%. Neither is human ground truth.
+
+Neither Cohere model takes a word list, so the list goes to correction and a Whisper second pass.
+The earlier choice (`asr.model = "qwen3"`)
 is Qwen3-ASR 1.7B in chunks of at most 60 s plus Qwen3-ForcedAligner 0.6B for the word times; it does use the word
 list. The sample output above was made with Qwen3. Output has no punctuation. Word times are what make the next stage
 and the clickable citations in the note possible. Note `ArborBikes`: the script says *Harbor Bikes*.
 
 ### second_pass: a second opinion (off by default)
+
+Quiet cuts and the beam setting do not apply to Qwen3 or the second pass. Qwen3 has a separate aligner,
+and the second pass supplies reference text in 30 s chunks. Neither was part of the first-pass experiment.
 
 By default (`second_pass.model = "off"`) this stage does nothing: it loads no model, writes an empty reading and is
 recorded as `not_run`, and the correction below runs without a reference. The sample in this section shows what

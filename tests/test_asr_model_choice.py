@@ -5,6 +5,7 @@ import json
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from quietclerk import artifacts, config, install, models as downloads, worker
@@ -56,6 +57,28 @@ def test_asr_model_is_saved_and_the_api_schema_knows_it(tmp_path):
     assert validator.is_valid({'asr': {'model': 'cohere-2'}})
     updated = settings_api.save(updated, {'asr.model': 'cohere-2'}, environ=env)
     assert updated.get('asr.model') == config.load(updated.path, env).get('asr.model') == 'cohere-2'
+
+
+def test_beam_size_is_bounded_in_settings_and_both_api_spellings(tmp_path):
+    import jsonschema
+    schema = json.loads((Path(config.__file__).parent / 'server' / 'schema.json').read_text())
+    validator = jsonschema.Draft202012Validator({'$ref': '#/$defs/SettingsChanges', '$defs': schema['$defs']})
+    env = {'QC_ROOT': str(tmp_path)}
+    path = tmp_path / 'settings.toml'
+    settings = config.load(path, env)
+    assert settings.get('asr.beam_size') == 4
+    for value in (1, 8, 4, 0, 9, True, '4', 2.5, None, {}):
+        valid = type(value) is int and 1 <= value <= 8
+        for changes in ({'asr.beam_size': value}, {'asr': {'beam_size': value}}):
+            assert validator.is_valid(changes) == valid
+            if valid:
+                settings = settings_api.save(settings, changes, environ=env)
+                assert config.load(path, env).get('asr.beam_size') == value
+            else:
+                with pytest.raises(config.SettingsError) as error:
+                    settings_api.save(settings, changes, environ=env)
+                assert error.value.field == 'asr.beam_size'
+                assert config.load(path, env).get('asr.beam_size') == 4
 
 
 # ---- which models a stage uses
@@ -177,22 +200,44 @@ def test_qwen3_keeps_the_cache_key_it_had_before_the_setting_existed(monkeypatch
                       'alignment': {'language': 'Korean'}}
 
 
+@pytest.mark.parametrize('choice,second', [('cohere-nano', 'cohere-2'), ('cohere-2', 'whisper'), ('qwen3', 'off')])
+def test_beam_and_cut_rule_only_invalidate_cohere_first_pass(tmp_path, monkeypatch, choice, second):
+    monkeypatch.setattr(models, '_identities', lambda roles: {role: 'repo@rev' for role in roles})
+    before = ctx_for({'asr.model': choice, 'second_pass.model': second})
+    after = ctx_for({**before.settings, 'asr.beam_size': 1})
+    for name in ('diarize', 'detect_language', 'transcribe', 'second_pass'):
+        params = models._params(name, before)
+        cached = keep(tmp_path, name + '.json', name, params)
+        if name == 'transcribe' and choice != 'qwen3':
+            assert not artifacts.reusable(cached, name, {}, models._params(name, after))
+            assert not artifacts.reusable(cached, name, {}, {**params, 'chunk_rule_version': 2})
+            assert artifacts.reusable(cached, name, {}, artifacts.ANY_PARAMS)
+        else:
+            assert artifacts.reusable(cached, name, {}, models._params(name, after))
+
+
 def test_the_stage_copies_worker_notes_to_the_log_without_text(tmp_path, monkeypatch, caplog):
     out = tmp_path / 'asr.json.part'
 
     def complete(*args, **kwargs):
         out.write_text('{}')
         return SimpleNamespace(stdout='{"type":"result","models":{"cohere_nano":"m@rev"}}\n',
-                               stderr='noise\nQC_ASR_NOTE reason=align_failed chunk=3 fallback=segment_rows\n')
+                               stderr='noise\nQC_ASR_NOTE reason=align_failed chunk=3 fallback=segment_rows\n'
+                                      'QC_ASR_NOTE reason=beam_fallback cause=version\n')
     monkeypatch.setattr(models.procs, 'run', complete)
     ctx = SimpleNamespace(checkpoint=lambda: None, record=lambda *a, **kw: None, work=tmp_path, settings={},
-                          stage_params={'models': {'cohere_nano': 'm@rev'}}, current_stage='transcribe',
+                          stage_params={'models': {'cohere_nano': 'm@rev'}, 'cohere': {'beam_size': 4}}, current_stage='transcribe',
                           job={'language_override': None, 'duration_sec': 1, 'job_id': 'job-7'},
                           paths={'convert': tmp_path / 'audio.wav', 'language': tmp_path / 'language.json'})
     with caplog.at_level('WARNING', logger='quietclerk'):
         models._model('transcribe')(ctx, out)
     assert [r.getMessage() for r in caplog.records] == [
-        'transcribe job job-7 reason=align_failed chunk=3 fallback=segment_rows']
+        'transcribe job job-7 reason=align_failed chunk=3 fallback=segment_rows',
+        'transcribe job job-7 reason=beam_fallback cause=version']
+    # A degraded artifact may be kept by "Re-summarize only", but never as a normal beam result.
+    cached = keep(tmp_path, 'asr.json', 'transcribe', ctx.stage_params)
+    assert not artifacts.reusable(cached, 'transcribe', {}, {'models': {'cohere_nano': 'm@rev'}, 'cohere': {'beam_size': 4}})
+    assert artifacts.reusable(cached, 'transcribe', {}, artifacts.ANY_PARAMS)
 
 
 # ---- Cohere transcription
@@ -201,9 +246,9 @@ SR = 16000
 
 
 def fake_cohere(monkeypatch, generate, seconds=10, settings=None, silent=lambda a, b: False):
-    backend = mlx.MLXBackend(settings or {})
+    backend = mlx.MLXBackend({'asr.beam_size': 1, **(settings or {})})  # this fake only implements generate
     loaded, calls = [], []
-    monkeypatch.setattr(mlx, 'read_audio', lambda wav: ([.1] * round(seconds * SR), SR))
+    monkeypatch.setattr(mlx, 'read_audio', lambda wav: (np.full(round(seconds * SR), .1, dtype=np.float32), SR))
     monkeypatch.setattr(backend, '_model', lambda role: role)
     monkeypatch.setattr(backend, '_silence_check', lambda *args: silent)
 
@@ -233,22 +278,22 @@ def result(seconds, text, *, aligned=True, tokens=10):
 
 @pytest.mark.parametrize('lang', ['ko', 'en'])
 @pytest.mark.parametrize('choice, role', [('cohere-nano', 'cohere_nano'), ('cohere-2', 'cohere_2')])
-def test_cohere_decodes_each_balanced_chunk_with_the_fixed_options(monkeypatch, lang, choice, role):
+def test_cohere_decodes_each_quiet_chunk_with_the_fixed_options(monkeypatch, lang, choice, role):
     said = sequence('회의를 시작합니다', '안건을 설명합니다', '결정을 정리합니다')
     backend, calls, loaded = fake_cohere(
         monkeypatch, lambda seconds, options: result(seconds, said()), seconds=130,
         settings={'asr.model': choice, 'vocabulary.terms': ['책마루', '피그마']})
     out = backend.transcribe('fake.wav', lang)
     assert loaded == [role]
-    assert [round(c['seconds'], 2) for c in calls] == [43.33] * 3   # ceil(130/60) equal chunks
+    assert [round(c['seconds'], 2) for c in calls] == [48.05, 48.05, 33.9]  # earliest frame on ties
     for call in calls:
         assert call['language'] == lang and call['transcript_mode'] == 'verbatim' and call['word_timestamps'] is True
-        assert call['max_tokens'] == token_limit(35)   # the port counts tokens per 35 s window
+        assert call['max_tokens'] == token_limit(min(35, call['seconds']))   # per 35 s window
         assert 'hotwords' not in call and 'initial_prompt' not in call   # a word list cannot be given to Cohere
     assert out['dropped'] == []
     assert [w['text'] for w in out['words']] == ['회의를', '시작합니다', '안건을', '설명합니다', '결정을', '정리합니다']
     starts = [w['start'] for w in out['words']]
-    assert starts == sorted(starts) and starts[2] == pytest.approx(130 / 3) and starts[4] == pytest.approx(260 / 3)
+    assert starts == sorted(starts) and starts[2] == pytest.approx(48.05) and starts[4] == pytest.approx(96.1)
 
 
 def test_qwen3_choice_loads_the_qwen_models_not_cohere(monkeypatch):
@@ -540,6 +585,15 @@ def asr_harness(tmp_path_factory):
     scenarios = Path(__file__).with_name('ui_asr_scenarios.js').read_text(encoding='utf-8')
     path.write_text(UPDATE_UI_HARNESS.replace(marker, scenarios + '\n' + marker), encoding='utf-8')
     return path
+
+
+@needs_node
+@pytest.mark.parametrize('lang', ['ko', 'en'])
+def test_advanced_beam_size_refuses_bad_values_and_saves_an_integer(asr_harness, lang):
+    seen = run_ui(asr_harness, 'beamSize', lang=lang, settings=word_settings(lang))
+    assert seen['initial'] == '4' and ('빔 크기' if lang == 'ko' else 'beam size') in seen['label']
+    assert ('1~8' if lang == 'ko' else '1–8') in seen['error']
+    assert seen['saved'] == [{'asr.beam_size': 1}]
 
 
 @needs_node

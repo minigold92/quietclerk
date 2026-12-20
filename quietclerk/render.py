@@ -296,6 +296,8 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
     messages = {
         'asr_dropped': ('ASR omitted suspected hallucination/repetition; check the recording.',
                         '받아쓰기에서 환각·반복 의심 구간을 제외했습니다. 원음을 확인해 주세요.'),
+        'asr_beam_fallback': ('Some audio was transcribed with just one candidate because comparison was unavailable. Check the recording.',
+                              '여러 후보를 비교할 수 없어 한 후보로 받아쓴 구간이 있습니다. 원음을 확인해 주세요.'),
         'speaker_review': ('Speaker labels require review (merged fragments, speaker cap or low confidence).',
                            '화자 병합·화자 수 상한 또는 낮은 신뢰도로 화자 구분을 확인해야 합니다.'),
         'unsupported_owner': ('A task owner is not backed by its cited lines; it is marked "check source".',

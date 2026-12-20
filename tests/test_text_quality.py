@@ -306,7 +306,8 @@ def test_quality_metadata_becomes_human_review_without_replacement_counts(langua
     values = {'transcribe': {'words': [], 'dropped': [{'why': 'repetition'}], 'replaced': [{'count': 123456}]},
               'second_pass': [], 'diarize': {'segments': [], 'speaker_review': [{'why': 'ghost'}]}}
     ctx = SimpleNamespace(paths=values, load=values.__getitem__)
-    dropped, speakers = note._quality_metadata(ctx)
+    dropped, speakers, reasons = note._quality_metadata(ctx)
+    assert reasons == []
     job = {'source_name': 'fiction.m4a', 'sha256': 'abc', 'job_id': 'fake', 'duration_sec': 10}
     props, generated, tasks = render.components(job, RECORDED, [], [], META, '', [], {}, RECORDED,
                                                language=language, dropped=dropped, speaker_review=speakers,

@@ -142,9 +142,8 @@ commercial services, not absolute. Summary quality has been judged only by the a
 measured with Qwen3-ASR, the transcription model before 2026-12-09.
 
 **Transcription model** (`asr.model`, Settings → Advanced → Transcription model). **Accurate** in Basic
-selects Cohere Transcribe 2 (2B, 8-bit) for the first transcription and turns off the second pass. Allow about
-1–2 minutes more per hour of audio than Nano, and a 2.6 GB model download if it isn't already installed. Fast and
-Balanced use Nano; Nano is still the default. You can still choose Qwen3 under Advanced.
+selects Cohere Transcribe 2 (2B, 8-bit) for the first transcription and turns off the second pass. The model is a
+2.6 GB download if it isn't already installed. Fast and Balanced use Nano, still the default. Qwen3 remains an option under Advanced.
 
 The Nano and Qwen3 figures below were measured 2026-12-09 on a
 MacBook (M3 Max) with the same four full Korean meetings (2 h 25 min in total), no word list. Distance is the
@@ -154,6 +153,21 @@ character error against the Samsung and CLOVA transcripts of those meetings (ave
 |---|---|---|---|---|
 | Cohere Transcribe 2 Nano (default) | 13.7 / 17.0 % | 1 (6 words) | 80 s | 0.57 GB |
 | Qwen3-ASR + aligner (`qwen3`) | 17.0 / 19.3 % | 0 | 383 s | 3.74 GB |
+
+**Cohere first pass.** Both models now cut near a quiet point and compare four candidate transcripts as they go.
+Set **Cohere beam size** to 1 under Advanced for the previous greedy decoding, still with quiet cuts.
+On 2026-12-20 we compared the following on a MacBook M3 Max with Cohere 2 8-bit, mlx-audio 0.6.10,
+word times on and no word list. These are mean character error rates across four Korean meetings (2 h 25 min):
+
+| First pass | Against CLOVA / Samsung | Longest run of the same word |
+|---|---|---|
+| Equal chunks, greedy | 12.21 / 16.54% | 5 |
+| Quiet cuts, greedy | 11.97 / 16.36% | 5 |
+| Quiet cuts, beam size 4 | **11.66 / 16.16%** | 3 |
+
+The comparison transcripts are not human ground truth. We haven't measured the effect on Nano or English.
+The engine flagged no rows for removal in any of these runs. The four meetings took 195.8 s with the old settings
+and 204.1 s with the new ones (170.1 s on a repeat), too variable to draw a speed conclusion.
 
 Neither Cohere model takes a word list. Your list still reaches the correction and a Whisper second pass.
 
@@ -373,6 +387,7 @@ apply from the next recording.
 | `extra_inboxes` | `[]` | Further receiving folders (up to 8), read like the inbox, e.g. `["~/QuietClerk/inbox-interpreter"]` for the interpreter app. Absolute paths; not the inbox, the data folder itself, its engine folders (`archive`, `work`, …) or the notes folder |
 | `language.mode` | `auto` | `auto`, `ko` or `en` |
 | `notes.output_language` | `same` | Write notes in the meeting's language, or always `ko`/`en` |
+| `asr.beam_size` | `4` | Candidates for the Cohere first pass, including retries (integer 1–8; 1 = greedy). Settings → Advanced → Cohere beam size. No effect on Qwen3 or the second pass. |
 | `providers.order` | — | Engines to try, in order (`codex`, `claude`, `ollama`, `omp`) |
 | `providers.consent` | — | Fields each engine may receive |
 | `providers.local_only` | `false` | Block every external engine |

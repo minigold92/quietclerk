@@ -30,7 +30,7 @@ MAX_EXTRA_INBOXES = 8
 LIST_SEPARATOR = os.pathsep   # QC_EXTRA_INBOXES is a PATH-style list; a path with ':' in it can only be set in settings.toml
 DEFAULTS = {'root': str(Path.home() / 'QuietClerk'), 'inbox': None, 'output': None, 'extra_inboxes': [],
             'since': '', 'min_duration_sec': 300, 'stable_sec': 60,
-            'language.mode': 'auto', 'language.default': 'en', 'asr.model': 'cohere-nano',
+            'language.mode': 'auto', 'language.default': 'en', 'asr.model': 'cohere-nano', 'asr.beam_size': 4,
             'second_pass.model': 'off',
             'notes.output_language': 'same', 'providers.order': [],
             'providers.local_only': False, 'providers.consent': {},
@@ -60,7 +60,8 @@ def _flatten(data, prefix=''):
         name = f'{prefix}.{key}' if prefix else key
         if name == 'providers.agy' or name.startswith('providers.agy.'):
             _validate(name, value)  # Reject even an empty removed-provider table.
-        if isinstance(value, dict) and name not in ('providers.consent', 'vocabulary.terms', 'vocabulary.replace', 'summary.sections'):
+        if isinstance(value, dict) and name not in ('asr.beam_size', 'providers.consent', 'vocabulary.terms',
+                                                    'vocabulary.replace', 'summary.sections'):
             result.update(_flatten(value, name))
         else:
             result[name] = _validate(name, value) if name.startswith('vocabulary.') else value
@@ -159,6 +160,8 @@ def _validate(key, value):
         raise SettingsError(key, 'invalid language')
     if key == 'asr.model' and value not in ASR_MODELS:
         raise SettingsError(key, 'expected cohere-nano, cohere-2 or qwen3')
+    if key == 'asr.beam_size' and not 1 <= value <= 8:
+        raise SettingsError(key, 'expected a beam size of 1–8')
     if key == 'second_pass.model' and value not in SECOND_PASS_MODELS:
         raise SettingsError(key, 'expected off, cohere-2 or whisper')
     if key == 'summary.sections':

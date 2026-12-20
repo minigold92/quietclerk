@@ -5,10 +5,14 @@
 ### 한국어
 
 - Codex 교정·분류·요약에 기본으로 GPT-6.2 Sol을 지정합니다. 고급 설정의 ‘Codex 모델’에서 바꿀 수 있습니다. 모델을 바꾼 뒤 이어서 처리하면 기존 받아쓰기와 화자 분리를 재사용하고 교정부터 다시 합니다.
+- Cohere Nano와 Cohere 2의 첫 받아쓰기에서 조용한 지점을 골라 녹음을 나누고 후보 4개를 비교합니다. 2026-12-20에 한국어 회의 4개를 Cohere 2 8비트(mlx-audio 0.6.10)로 비교한 결과, 클로바/삼성 전사본 대비 평균 글자 오류율은 12.21/16.54%에서 11.66/16.16%로 낮아졌습니다. 두 전사본은 사람이 만든 정답이 아닙니다.
+- 설정 → 고급 → ‘Cohere 빔 크기’(`asr.beam_size`, 정수 1~8)에서 후보 수를 바꿀 수 있습니다. 1은 이전처럼 매번 가장 유력한 후보만 고릅니다. 여러 후보를 비교할 수 없으면 한 후보로 계속하고 회의록에 확인을 요청합니다. 완료한 녹음은 자동으로 다시 처리하지 않으며 ‘요약만 다시’는 기존 받아쓰기를 유지합니다.
 
 ### English
 
 - Codex correction, classification, and summaries now use GPT-6.2 Sol by default. To choose another model, go to Settings → Advanced → Codex model. Resuming after a model change keeps the existing transcription and speaker separation and starts again at correction.
+- Cohere Nano and Cohere 2 now split recordings at quiet points and compare four candidates on the first pass. On 2026-12-20, mean character error against CLOVA/Samsung transcripts fell from 12.21/16.54% to 11.66/16.16% over four Korean meetings with Cohere 2 8-bit (mlx-audio 0.6.10). Neither reference is human ground truth.
+- Change the candidate count in Settings → Advanced → Cohere beam size (`asr.beam_size`, integer 1–8). Set 1 for the previous greedy decoding. If beam search is unavailable, transcription continues with one candidate and the note flags it for review. Finished recordings are not rerun automatically. “Re-summarize only” keeps the existing transcript.
 
 ## 0.0.18
 

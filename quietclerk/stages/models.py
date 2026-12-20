@@ -6,15 +6,16 @@ import sys
 
 from .. import artifacts, config, procs, store
 from ..backends import InvalidOutput, ModelMissing
-from ..backends.mlx import MLXBackend, QWEN_LANGUAGES, asr_model, second_pass_model, stage_models
+from ..backends.mlx import (COHERE_SUBCHUNK_SEC, MLXBackend, QWEN_LANGUAGES, asr_model,
+                            beam_size, second_pass_model, stage_models)
 from ..executor import Stage, StageFailure, NoSpeech
 from ..language import context_language, fixed_language, job_settings
 from ..backends.quality import QUALITY_VERSION, vocabulary, replacements
 
 log = logging.getLogger('quietclerk')
-# Cohere's decoding rules (verbatim text, 15 s retry pieces, and per use: model-made word times for the first
-# transcription, segment rows for the second pass); bump with any change to them.
-COHERE_RULE_VERSION = 1
+# The two passes have independent decoding rules: beam + word times vs greedy segment rows.
+COHERE_RULE_VERSION = 2
+COHERE_SECOND_PASS_RULE_VERSION = 1
 
 
 def _identities(roles):
@@ -49,17 +50,18 @@ def _params(name, ctx):
                        'token_budget': {'per_sec': 16, 'overhead': 32},
                        'chunk_max_sec': 60.0 if name == 'transcribe' else 30.0})
         if name == 'transcribe':
-            # The roles in `models` distinguish all three choices; Nano and Qwen3 retain their previous keys.
-            params.update({'chunk_max_sec': 60.0, 'chunk_rule_version': 2})
-            params.update({'cohere': {'language': params['language'], 'transcript_mode': 'verbatim',
-                                      'word_timestamps': True, 'retry_chunk_sec': 15,
-                                      'rule_version': COHERE_RULE_VERSION}} if cohere else
-                          {'alignment': {'language': QWEN_LANGUAGES[params['language']]}})
+            params['chunk_rule_version'] = 3 if cohere else 2  # quiet cuts vs equal chunks
+            if cohere:
+                params['cohere'] = {'language': params['language'], 'transcript_mode': 'verbatim',
+                                    'word_timestamps': True, 'retry_chunk_sec': COHERE_SUBCHUNK_SEC,
+                                    'beam_size': beam_size(ctx.settings), 'rule_version': COHERE_RULE_VERSION}
+            else:
+                params['alignment'] = {'language': QWEN_LANGUAGES[params['language']]}
         elif cohere:
             # A whisper second pass keeps the cache key it had before `second_pass.model` existed.
             params['cohere'] = {'language': params['language'], 'transcript_mode': 'verbatim',
-                                'word_timestamps': False, 'rows': 'segment', 'retry_chunk_sec': 15,
-                                'rule_version': COHERE_RULE_VERSION}
+                                'word_timestamps': False, 'rows': 'segment', 'retry_chunk_sec': COHERE_SUBCHUNK_SEC,
+                                'rule_version': COHERE_SECOND_PASS_RULE_VERSION}
     return params
 
 
@@ -103,6 +105,9 @@ def _model(name):
                          if line.startswith('QC_ASR_NOTE ')]
                 for note in notes:
                     log.warning('%s job %s %s', name, ctx.job['job_id'], note)
+                    if note.startswith('reason=beam_fallback '):
+                        # Commit the degraded result for re-summary, never as a successful beam cache hit.
+                        params['cohere']['beam_fallback'] = True
                 break
             except subprocess.CalledProcessError as exc:
                 try:

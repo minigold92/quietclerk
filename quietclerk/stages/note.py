@@ -28,7 +28,7 @@ def _legacy_notes_present(ctx):
 
 
 def _quality_metadata(ctx):
-    dropped, speakers = [], []
+    dropped, speakers, reasons = [], [], []
     for stage in ('transcribe', 'second_pass', 'diarize'):
         if stage not in ctx.paths:
             continue
@@ -36,7 +36,8 @@ def _quality_metadata(ctx):
         if isinstance(artifact, dict):
             dropped.extend(artifact.get('dropped', []))
             speakers.extend(artifact.get('speaker_review', []))
-    return dropped, speakers
+            reasons.extend(artifact.get('review_reasons', []))
+    return dropped, speakers, reasons
 
 
 def render_values(ctx):
@@ -52,11 +53,12 @@ def render_values(ctx):
     detected = ('uncertain' if language.get('status') == 'uncertain' else
                 language.get('top') if language.get('status') == 'decided' else None)
     recorded = datetime.strptime(ctx.job['recorded_at'], '%Y%m%d-%H%M%S')
-    dropped, speaker_review = _quality_metadata(ctx)
+    dropped, speaker_review, asr_reasons = _quality_metadata(ctx)
     props, generated, tasks = render.components(
         ctx.job, recorded, turns, effective_texts, effective_meta, summary['text'], corrected['notes'],
         engines, datetime.now(), processing_language(ctx), detected, output_language(ctx),
-        review_reasons=summary.get('review_reasons', []) + dropped_overrides, dropped=dropped, speaker_review=speaker_review)
+        review_reasons=summary.get('review_reasons', []) + dropped_overrides + asr_reasons,
+        dropped=dropped, speaker_review=speaker_review)
     return props, generated, tasks
 
 
