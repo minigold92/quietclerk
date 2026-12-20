@@ -289,6 +289,34 @@ def test_pause_scan_settings_types_atomicity_and_environment_locks(api):
     assert client.post('/api/pause', content='a' * 65537).status_code == 413
 
 
+def test_codex_model_settings_round_trip(api):
+    client, app, _, base = api
+    login(client, app, base)
+    key = 'providers.codex.model'
+    before = client.get('/api/settings').json()
+    assert before['effective'][key] == 'gpt-6.2-sol'
+    assert key not in before['file']
+    response = client.put('/api/settings', json={'providers': {'codex': {'model': 'gpt-6.1-terra'}}})
+    assert response.status_code == 200
+    assert response.json()['effective'][key] == response.json()['file'][key] == 'gpt-6.1-terra'
+    settings = app.state.runtime.settings
+    assert config.load(settings.path, {'QC_ROOT': str(settings.root)}).get(key) == 'gpt-6.1-terra'
+
+
+@pytest.mark.parametrize('value', ['', ' ', 'GPT 6 Sol', 'model/name', '--oss', 'gpt-6.2-sol\n', 6])
+def test_invalid_codex_model_is_rejected_by_settings_api_and_schema(api, value):
+    client, app, _, base = api
+    login(client, app, base)
+    schema = json.loads(Path('quietclerk/server/schema.json').read_text())
+    validator = Draft202012Validator(schema | {'$ref': '#/$defs/SettingsChanges'})
+    for body in ({'providers.codex.model': value}, {'providers': {'codex': {'model': value}}}):
+        assert not validator.is_valid(body)
+        response = client.put('/api/settings', json=body)
+        assert response.status_code == 400
+        assert response.json()['field'] == 'providers.codex.model'
+    assert not app.state.runtime.settings.path.exists()
+
+
 def test_idempotency_key_avoids_repeated_mutation_and_rejects_mismatch(api):
     client, app, clock, base = api
     login(client, app, base)

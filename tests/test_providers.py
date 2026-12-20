@@ -293,6 +293,18 @@ def test_correction_split_parent_audit(monkeypatch):
     assert starts[-1]['chunk'] == '0-9'
 
 
+@pytest.mark.parametrize('settings, model', [({}, 'gpt-6.2-sol'),
+                                             ({'providers.codex.model': 'gpt-6.1-terra'}, 'gpt-6.1-terra')])
+def test_codex_model_is_sent_in_cli_arguments(tmp_path, monkeypatch, settings, model):
+    executable(tmp_path, monkeypatch, 'codex', '''import sys
+from pathlib import Path
+args = sys.argv[1:]
+Path(args[args.index('-o') + 1]).write_text(args[args.index('-m') + 1] if '-m' in args else '(omitted)')
+print('{"type":"thread.started"}\\n{"type":"turn.started"}\\n{"type":"turn.completed"}')
+''')
+    assert Codex(settings).complete('synthetic', timeout=3).text == model
+
+
 @pytest.mark.parametrize('speed, expected', [('standard', False), ('fast', True)])
 def test_codex_fast_mode_only_when_chosen(tmp_path, monkeypatch, speed, expected):
     # Fast mode costs 2.5x of the plan limits, so it is sent only when the user chose it.

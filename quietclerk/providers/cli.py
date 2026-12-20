@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import procs, tool_checks
+from .. import config, procs, tool_checks
 from . import (AuthExpired, Completion, ContextTooLong, NotInstalled, ProviderError,
                ProviderStatus, RateLimited, Timeout, ToolUseDetected, events, serial_call)
 
@@ -150,7 +150,8 @@ class Codex(CLI):
     def command(self, last):
         """The one command line for every Codex call, including the decoy test (contract 8.5)."""
         args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--ephemeral',
-                '--ignore-user-config', '--ignore-rules', '--json']
+                '--ignore-user-config', '--ignore-rules', '--json',
+                '-m', self.settings.get('providers.codex.model', config.DEFAULTS['providers.codex.model'])]
         for setting in ('features.shell_tool=false', 'web_search="disabled"', 'features.apps=false',
                         'features.plugins=false', 'features.view_image=false',
                         'features.image_generation=false', 'features.hooks=false'):

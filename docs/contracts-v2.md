@@ -220,6 +220,7 @@ CREATE TABLE job_state_since (             -- 10.11절 오래 막힘 지표: 작
 | `providers.ollama.endpoint` | URL | `http://127.0.0.1:11434` | — | 다음 실행부터 |
 | `providers.allow_unverified` | 제공자 이름 목록 | `[]` | — | 다음 실행부터 |
 | `providers.omp.profile` | 문자열 | `quietclerk` | — | 다음 실행부터 |
+| `providers.codex.model` | 문자열 | `gpt-6.2-sol` | — | 다음 실행부터. Codex CLI에 `-m`으로 넘긴다. 영문 또는 숫자로 시작하며 영문·숫자·`.`·`_`·`-`만 쓴다. 키를 생략하면 QuietClerk 기본 모델을 쓰고 빈 값은 거부한다 |
 | `providers.codex.effort` | 문자열 | `low` | — | 다음 실행부터 |
 | `providers.codex.speed` | `standard`·`fast` | `standard` | — | 다음 실행부터. `fast`는 Codex Fast mode(`service_tier="fast"`, `features.fast_mode=true`): 약 1.5배 빠르고 구독 사용량을 2.5배 쓴다. 2026-11-10 Mac mini 실측(같은 요약 요청 3회씩, 중앙값) 보통 15.4초 → 빠르게 10.9초 |
 | `providers.parallel` | 정수 1~4 | 3 | — | 다음 실행부터. 교정 단계가 60턴 조각을 동시에 몇 개까지 제공자에 보낼지. 1이면 조각을 하나씩 차례로 보낸다(이전 동작). 결과에 영향이 없어 correct 캐시 키에 넣지 않는다(4.3절). 분류·요약은 호출이 하나라 해당 없음 |
@@ -262,9 +263,11 @@ CREATE TABLE job_state_since (             -- 10.11절 오래 막힘 지표: 작
 | second_pass | audio.wav, language | 처리 언어, 모델 ID@revision(`second_pass.model`에 따라 Cohere 2 하나, 또는 whisper), 분할 길이. 끔이면 `{backend: off, rule_version: 1, models: {}}`뿐이다(10.13절). Whisper: 단어 목록. Cohere 2: 디코딩 규칙 버전(옵션·단어 시각 없음·세그먼트 행·재시도 크기), 단어 목록은 넣지 않는다. 확정 치환(`vocabulary.replace`)은 둘 다 넣는다 |
 | turns | transcribe, diarize | 결합 규칙 버전(겹침·간격 1.5초) |
 | correct | turns, second_pass | 프롬프트 버전, 처리 언어, 허용 제공자 집합·순서, 제공자 모델 설정 |
-| classify | correct, source_name | 프롬프트 버전, 정렬된 프로젝트 목록 해시, 노트 출력 언어, 허용 제공자 집합 |
-| summarize | correct, classify | 프롬프트·양식 버전, 노트 출력 언어, 허용 제공자 집합 |
+| classify | correct, source_name | 프롬프트 버전, 정렬된 프로젝트 목록 해시, 노트 출력 언어, 허용 제공자 집합, 제공자 모델 설정 |
+| summarize | correct, classify | 프롬프트·양식 버전, 노트 출력 언어, 허용 제공자 집합, 제공자 모델 설정 |
 | note | — | **캐시하지 않음.** 매번 현재 볼트 파일과 병합(7절) |
+
+`providers.codex.model`은 `providers.codex.effort`와 같이 교정·분류·요약의 재사용 판단에 들어간다. 모델 ID를 바꿔도 완료된 작업이 자동으로 다시 실행되지는 않는다. 같은 작업을 이어서 처리하면 키가 맞는 받아쓰기·화자 분리 등은 재사용하고 교정부터 다시 한다. ‘요약만 다시’는 이전 교정 결과를 유지한다(4.4절).
 
 `providers.parallel`은 위 어느 단계의 params에도 넣지 않는다. 조각은 서로 독립이라(프롬프트에 자기 턴과 같은 구간의 2차 받아쓰기만 들어간다) 같은 응답이면 몇 개를 동시에 보내든 `corrected.json`이 바이트까지 같고, 값을 바꿔도 끝난 교정을 다시 하지 않는다. 시간만 달라지는 설정이기 때문이다(`chunk_turns`는 조각 경계가 프롬프트를 바꾸므로 params에 있다).
 

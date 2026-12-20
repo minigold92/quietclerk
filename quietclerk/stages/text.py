@@ -27,7 +27,8 @@ def _llm_params(ctx):
             'local_only': ctx.settings.get('providers.local_only', False),
             'consent': ctx.settings.get('providers.consent', {}),
             'vocabulary_terms': ctx.settings.get('vocabulary.terms', []),
-            'models': {'codex.effort': ctx.settings.get('providers.codex.effort', 'low'),
+            'models': {'codex.model': ctx.settings.get('providers.codex.model', config.DEFAULTS['providers.codex.model']),
+                       'codex.effort': ctx.settings.get('providers.codex.effort', 'low'),
                        'codex.speed': ctx.settings.get('providers.codex.speed', 'standard'),
                        'ollama.model': ctx.settings.get('providers.ollama.model', '')}}
 

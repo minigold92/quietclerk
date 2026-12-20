@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from quietclerk import artifacts, config, executor, store, tick
+from quietclerk.stages import text
 from quietclerk.stages.text import _legacy_llm
 
 NAMES = ('convert', 'diarize', 'detect_language', 'transcribe', 'second_pass', 'turns', 'correct', 'classify', 'summarize', 'render')
@@ -112,6 +113,29 @@ def test_reprocessing_mode_boundaries(engine, mode, expected):
     calls.clear()
     rerun(con, settings, row, calls, mode=mode)
     assert calls == expected
+
+
+@pytest.mark.parametrize('mode, rebuilt', [
+    ('resume', ['correct', 'classify', 'summarize', 'render']),
+    ('resummarize', ['classify', 'summarize', 'render']),
+])
+def test_changing_codex_model_reuses_audio_stages_but_rechecks_text(engine, mode, rebuilt):
+    con, settings, row = engine
+    calls = []
+    text_params = {stage.name: stage.params for stage in text.stages()}
+    # Real text-stage cache inputs with deterministic stage outputs; equal output hashes
+    # alone must not let classification or summary survive a change to the chosen model.
+    registry = tuple(replace(stage, params=text_params.get(stage.name, stage.params))
+                     for stage in fake_registry(calls))
+    key = 'providers.codex.model'
+    before = replace(settings, _values={**settings.snapshot(), key: 'gpt-6.2-sol'})
+    assert executor.Executor(con, 'boot', before, registry).run_one()['status'] == 'done'
+
+    after = replace(settings, _values={**settings.snapshot(), key: 'gpt-6.1-terra'})
+    calls.clear()
+    store.request_process(con, row['job_id'], mode)
+    assert executor.Executor(con, 'boot', after, registry).run_one()['status'] == 'done'
+    assert calls == rebuilt
 
 
 def test_resummarize_keeps_the_old_transcript_after_models_or_rules_change(engine):

@@ -36,7 +36,8 @@ DEFAULTS = {'root': str(Path.home() / 'QuietClerk'), 'inbox': None, 'output': No
             'providers.local_only': False, 'providers.consent': {},
             'providers.allow_unverified': [], 'providers.ollama.model': '',
             'providers.ollama.endpoint': 'http://127.0.0.1:11434',
-            'providers.omp.profile': 'quietclerk', 'providers.codex.effort': 'low', 'providers.codex.speed': 'standard',
+            'providers.omp.profile': 'quietclerk', 'providers.codex.model': 'gpt-6.2-sol',
+            'providers.codex.effort': 'low', 'providers.codex.speed': 'standard',
             'providers.parallel': 3,
             'server.port': 0, 'retention.wav_days': 7, 'ui.language': 'en',
             'updates.check': True, 'vocabulary.terms': [], 'vocabulary.replace': [],
@@ -202,6 +203,8 @@ def _validate(key, value):
                 result.append({'from': source, 'to': target})
             seen[source] = target
         return result
+    if key == 'providers.codex.model' and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', value):
+        raise SettingsError(key, 'expected a model ID starting with a letter or number, using only ASCII letters, digits, dots, underscores or hyphens')
     if key == 'providers.codex.speed' and value not in ('standard', 'fast'):
         raise SettingsError(key, 'expected standard or fast')
     if key == 'providers.parallel' and not 1 <= value <= 4:

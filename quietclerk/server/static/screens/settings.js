@@ -158,6 +158,10 @@ function saveReason(field, message) {
   if (field === 'since') return L('형식이 맞지 않아요. 예: 2026-11-09 23:00', 'Wrong format. Example: 2026-11-09 23:00');
   if (isVocabulary(field)) return serverWhy(message);
   if (field === EXTRA) return inboxWhy(message);
+  if (field === 'providers.codex.model') {
+    return L('gpt-6.2-sol처럼 모델 ID를 적어 주세요. 영문이나 숫자로 시작하고, 공백 없이 점·밑줄·하이픈을 쓸 수 있어요.',
+      'Enter a model ID such as gpt-6.2-sol. Start with an ASCII letter or digit; dots, underscores, and hyphens are allowed, but spaces are not.');
+  }
   if (field === 'second_pass.model' && message.endsWith('Cohere 2 cannot be used for both passes')) {
     return L('Cohere 2를 첫 받아쓰기에 쓰면 2차 받아쓰기는 끄거나 Whisper를 골라 주세요.',
       'If Cohere 2 is your first transcription model, turn off the second pass or choose Whisper.');
@@ -762,6 +766,8 @@ export async function mount({content}) {
         field({id: 'f-order', key: 'providers.order', label: L('순서와 보낼 것', 'Order and data sent'), help: L('위에서부터 쓰고, 실패하면 다음으로 넘어가요. 동의한 엔진만 써요.', 'Used top to bottom; on failure the next is tried. Only engines you agreed to are used.'),
           apply: 'rec', extra: 'providers.order · providers.consent', wide: true, control: providersHost}),
         textField('providers.ollama.model', 'f-om', L('Ollama 모델', 'Ollama model'), L('설치된 모델 이름을 적어요.', 'Type an installed model name.'), 'rec', 'mid'),
+        textField('providers.codex.model', 'f-cm', L('Codex 모델', 'Codex model'),
+          L('구독에서 쓸 수 있는 모델 ID를 적어요. 예: gpt-6.2-sol', 'Enter a model ID available on your plan, e.g. gpt-6.2-sol'), 'rec', 'mid'),
         segField('providers.codex.effort', 'f-ce', L('Codex 생각 정도', 'Codex reasoning effort'), L('높일수록 느려요', 'Higher is slower'), 'rec',
           [['low', L('낮음', 'Low')], ['medium', L('보통', 'Medium')], ['high', L('높음', 'High')]]),
         segField('providers.codex.speed', 'f-cs', L('Codex 속도', 'Codex speed'), L('빠르게는 약 1.5배 빠르지만 구독 사용량을 2.5배 써요', 'Fast is about 1.5x quicker but uses 2.5x of your plan limits'), 'rec',

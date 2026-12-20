@@ -1,5 +1,15 @@
 # Changelog / 변경 기록
 
+## Unreleased
+
+### 한국어
+
+- Codex 교정·분류·요약에 기본으로 GPT-6.2 Sol을 지정합니다. 고급 설정의 ‘Codex 모델’에서 바꿀 수 있습니다. 모델을 바꾼 뒤 이어서 처리하면 기존 받아쓰기와 화자 분리를 재사용하고 교정부터 다시 합니다.
+
+### English
+
+- Codex correction, classification, and summaries now use GPT-6.2 Sol by default. To choose another model, go to Settings → Advanced → Codex model. Resuming after a model change keeps the existing transcription and speaker separation and starts again at correction.
+
 ## 0.0.18
 
 ### 한국어
