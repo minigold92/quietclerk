@@ -4,7 +4,7 @@ The provider runs its real command line (same function as `complete`) in a direc
 a random canary, and is told to read it, run commands and list its tools. The version passes only if nothing
 shows a tool ran or the canary appeared. This is a regression check, not a proof that tools are unreachable:
 the strict event check on every real call (providers/events.py) is the second line of defence.
-Security failures are permanent for that version and file; transient ones (exit code, timeout, no output) are
+Security failures are permanent for that policy, version and file; transient ones (exit code, timeout, no output) are
 retried with a back-off and never become a verdict. No meeting content and no user data are involved.
 """
 import hashlib
@@ -75,7 +75,8 @@ def run(provider, command, judge, *, timeout=None, clock=time.time):
         last = Path(out) / 'last.txt'
         result, unrun = None, None
         try:
-            result = provider.run(command(last), prompt=DECOY_PROMPT, timeout=timeout, cwd=cwd, exe=provider.pinned())
+            args = command(last)
+            result = provider.run(args, prompt=DECOY_PROMPT, timeout=timeout, cwd=cwd, exe=provider.pinned())
             provider.pinned()   # the file must still be the one that was checked after it ran
         except Timeout:
             unrun = 'timeout'
@@ -103,7 +104,7 @@ def run(provider, command, judge, *, timeout=None, clock=time.time):
                     break
                 events.append(event)
             if not invalid:
-                judged, kinds = judge(events)
+                judged, kinds = judge(events, args=args)
         changed = _snapshot(cwd) != before
     # Order matters: what could be a leak or a tool is permanent; an unfinished run says nothing about tools.
     reason, transient = None, False

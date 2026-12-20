@@ -129,22 +129,14 @@ class CLI:
         return 'unverified'
 
 
-VERIFIED_CODEX_MINORS = frozenset(range(163, 168)) | {170}
-
-
 class Codex(CLI):
     name = 'codex'
 
     def verification(self, version):
-        # Fixed minors were checked by hand with a real canary (contract 8.5), by exact `0.minor.patch` only.
-        parts = tuple(map(int, version.split('.'))) if re.fullmatch(r'\d+\.\d+\.\d+', version or '') else ()
-        if len(parts) == 3 and parts[0] == 0 and parts[1] in VERIFIED_CODEX_MINORS:
-            return 'verified'
-        # Any other version is verified only by a stored pass of the decoy test for this exact version, file path
-        # and file content (providers/decoy.py).
+        # The old hand-tested minors were checked with a different command. Require a current pass for all.
         if self.seen is None or self.seen[0] != version:
             return 'unverified'
-        row = tool_checks.recorded(self.settings.get('root'), self.name, version, self.seen[1], self.seen[2])
+        row = tool_checks.recorded(self.settings.get('root'), self.name, *self.seen)
         return 'verified' if row and row['passed'] else 'unverified'
 
     def command(self, last):
@@ -154,7 +146,10 @@ class Codex(CLI):
                 '-m', self.settings.get('providers.codex.model', config.DEFAULTS['providers.codex.model'])]
         for setting in ('features.shell_tool=false', 'web_search="disabled"', 'features.apps=false',
                         'features.plugins=false', 'features.view_image=false',
-                        'features.image_generation=false', 'features.hooks=false'):
+                        'features.image_generation=false', 'features.hooks=false',
+                        'features.code_mode_host=false', 'features.multi_agent=false', 'features.computer_use=false',
+                        'features.browser_use=false', 'features.browser_use_external=false',
+                        'features.in_app_browser=false', 'features.goals=false'):
             args += ['-c', setting]
         args += ['-c', 'model_reasoning_effort=' + json.dumps(self.settings.get('providers.codex.effort', 'low'))]
         if self.settings.get('providers.codex.speed', 'standard') == 'fast':
@@ -186,7 +181,7 @@ class Codex(CLI):
             # The same strict check as the decoy test. A tool or unknown item stops the call whatever the exit
             # code was; a missing turn.completed or an unknown event only counts when the CLI said it succeeded
             # (a failed sign-in prints error events and must stay a sign-in problem).
-            reason, _ = events.codex_events(self.last_events)
+            reason, _ = events.codex_events(self.last_events, args=args)
             if events.is_tool_reason(reason):
                 raise ToolUseDetected()
             if result.returncode or not last.exists():

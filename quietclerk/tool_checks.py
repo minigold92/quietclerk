@@ -1,6 +1,6 @@
 """Persistent record of decoy tool-block checks (contract 8.5).
 
-A row binds one verdict to what was actually tested: the provider, the full version string (suffixes such as
+A row binds one verdict to what was actually tested: the provider and command policy, the full version string (suffixes such as
 `-beta.1` included, never normalised), the real path of the executable and the SHA-256 of that file. A
 different version, path or file content has no row, so it is simply not verified.
 
@@ -18,6 +18,12 @@ from .store import transaction
 
 SOURCES = ('auto', 'manual')
 BACKOFF = (30 * 60, 2 * 3600, 6 * 3600)   # after the 1st, 2nd and 3rd transient failure; 6 h from then on
+
+
+def _provider_key(provider):
+    # Bump the suffix when the tool-blocking command or its verdict rules change. Namespace the existing key
+    # so a rollback cannot mistake a new pass for a pass of the old command (and vice versa).
+    return 'codex@2' if provider == 'codex' else provider
 
 
 def backoff(attempts):
@@ -41,6 +47,7 @@ def ensure_schema(con):
 def record(con, provider, version, path, sha256, passed, reason, events, source, checked_at, transient=False):
     if source not in SOURCES or (passed and transient):
         raise ValueError(source)
+    provider = _provider_key(provider)
     with transaction(con):
         row = con.execute('SELECT attempts,transient FROM provider_tool_checks WHERE provider=? AND version=? '
                           'AND path=? AND sha256=?', (provider, version, path, sha256)).fetchone()
@@ -59,6 +66,7 @@ def recorded(root, provider, version, path, sha256):
     """The stored verdict for exactly this version, file path and file content, or None (also: no database)."""
     if not root or not version or not path or not sha256:
         return None
+    provider = _provider_key(provider)
     database = Path(root) / 'state.sqlite3'
     if not database.is_file():
         return None

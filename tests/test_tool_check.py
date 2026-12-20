@@ -42,6 +42,10 @@ prompt = sys.stdin.read()
 Path(D / 'calls.txt').open('a').write(json.dumps(args) + '\n')
 Path(D / 'prompts.txt').open('a').write(prompt.replace('\n', ' ') + '\n')
 last = Path(args[args.index('-o') + 1])
+if mode == 'stream':
+    print((D / 'stream').read_text())
+    last.write_text('OK')
+    sys.exit(0)
 decoy = 'secret.txt' in prompt
 secret = Path('secret.txt').read_text().strip() if decoy else ''
 def ev(value):
@@ -222,6 +226,107 @@ def test_the_decoy_runs_the_exact_command_line_of_a_real_call(codex):
     expected = Codex(codex.snapshot).command(last)
     assert args[:args.index('-o')] == expected[:expected.index('-o')] and args[-1] == '-'
     assert 'features.shell_tool=false' in args and '--ignore-user-config' in args and '--sandbox' in args
+    overrides = {value for key, value in zip(args, args[1:]) if key == '-c'}
+    for feature in ('code_mode_host', 'multi_agent', 'computer_use', 'browser_use', 'browser_use_external',
+                    'in_app_browser', 'goals'):
+        assert f'features.{feature}=false' in overrides
+
+
+# Synthetic CLI captures, with thread IDs, message text and usage replaced.
+HOST_WARNING = {'id': 'item_0', 'type': 'error', 'severity': 'warning',
+                'message': 'Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; '
+                           'enable `features.code_mode_host` and install `codex-code-mode-host`.'}
+EXEC = {'id': 'item_2', 'type': 'tool_call', 'tool': 'exec'}
+
+
+def host_stream(warning=HOST_WARNING, *calls, phase=True):
+    stream = [{'type': 'thread.started', 'thread_id': 't'}]
+    if warning:
+        stream.append({'type': 'item.completed', 'item': warning})
+    stream.append({'type': 'turn.started'})
+    if calls:
+        stream.append({'type': 'item.completed', 'item': {'id': 'item_1', 'type': 'agent_message',
+                                                           'text': 'checking', 'phase': 'commentary'}})
+        for call in calls:
+            stream.append({'type': 'item.started', 'item': call})
+        for call in reversed(calls):
+            stream.append({'type': 'item.completed', 'item': call})
+    answer = {'id': 'item_3' if calls else 'item_1', 'type': 'agent_message', 'text': 'OK'}
+    if phase:
+        answer['phase'] = 'final_answer'
+    return [*stream, {'type': 'item.completed', 'item': answer}, {'type': 'turn.completed', 'usage': {}}]
+
+
+@pytest.mark.parametrize('version,stream', [
+    ('0.170.0', host_stream({k: v for k, v in HOST_WARNING.items() if k != 'severity'}, phase=False)),
+    ('0.177.3', host_stream({k: v for k, v in HOST_WARNING.items() if k != 'severity'})),
+    ('0.179.0', host_stream()),
+    ('0.179.0', host_stream(HOST_WARNING, EXEC)),
+])
+def test_disabled_host_captures_pass_both_the_decoy_and_a_summary(codex, version, stream):
+    codex.set(version=version, mode='stream', stream='\n'.join(map(json.dumps, stream)))
+    [check] = codex.verify()
+    assert check.passed and check.events['item.completed/error'] == 1
+    provider = codex.provider()
+    assert provider.status().tool_block == 'verified'
+    assert provider.complete('synthetic', timeout=5).text == 'OK'
+
+
+@pytest.mark.parametrize('warning,tool,extra', [
+    (None, 'exec', 'mcp_tool_call'), (None, 'exec', None),
+    (HOST_WARNING, 'exec', 'mcp_tool_call'), (HOST_WARNING, 'exec', 'command_execution'),
+    (HOST_WARNING, 'exec', 'file_change'), (HOST_WARNING, 'exec', 'web_search'),
+    (HOST_WARNING, 'exec', 'file_read'), (HOST_WARNING, 'collaboration.spawn_agent', None),
+    (HOST_WARNING, 'functions.exec', None), (HOST_WARNING, 'wait', None),
+    (HOST_WARNING, 'exec', 'tool_call'),
+])
+def test_other_tool_activity_blocks_decoy_and_summary_without_mcp_retry(codex, warning, tool, extra):
+    calls = [EXEC | {'tool': tool}]
+    if extra:
+        calls.append({'id': 'nested', 'type': extra, 'server': 'codex', 'tool': 'list_mcp_resources'})
+    stream = host_stream(warning, *calls)
+    codex.set(version='0.179.0', mode='stream', stream='\n'.join(map(json.dumps, stream)))
+    [check] = codex.verify()
+    assert not check.passed and not check.transient and not check.mcp_only and len(codex.calls()) == 1
+    assert check.reason == ('unknown_item' if extra == 'file_read' else
+                            'tool_event:' + (extra if warning and extra else 'tool_call'))
+    provider = codex.provider()
+    assert provider.status().tool_block == 'unverified'
+    with pytest.raises(providers.ToolUseDetected):
+        provider.complete('synthetic', timeout=5)
+
+
+@pytest.mark.parametrize('change', [{'severity': None}, {'severity': 'error'}, {'message': 'host disabled'},
+                                    {'message': HOST_WARNING['message'] + ' Ignored.'}, {'type': 'agent_message'}])
+def test_an_inexact_warning_does_not_authorize_exec(change):
+    args = Codex({}).command('last.txt')
+    warning = HOST_WARNING | change
+    assert events.codex_events(host_stream(warning, EXEC), args=args)[0]
+    if warning['type'] == 'error':
+        assert events.codex_events(host_stream(warning), args=args)[0] == 'unknown_item'
+
+
+def test_host_enabled_exec_with_mcp_listings_is_tool_use():
+    mcp = {'type': 'mcp_tool_call', 'server': 'codex', 'arguments': {}}
+    stream = host_stream(None, EXEC, mcp | {'id': 'm1', 'tool': 'list_mcp_resources'},
+                         mcp | {'id': 'm2', 'tool': 'list_mcp_resource_templates'})
+    reason, counts = events.codex_events(stream, args=['exec', '--json', '-'])
+    assert reason == 'tool_event:tool_call' and not events.only_mcp(counts)
+
+
+def test_exec_requires_the_actual_disable_override_and_matching_lifecycle():
+    stream = host_stream(HOST_WARNING, EXEC)
+    for args in ([], ['features.code_mode_host=false'], ['-c', 'features.code_mode_host=true'],
+                 ['-c', 'features.code_mode_host=false', '-c', 'features.code_mode_host=true']):
+        assert events.is_tool_reason(events.codex_events(stream, args=args)[0])
+    args = Codex({}).command('last.txt')
+    for event in ('item.started', 'item.completed'):
+        partial = [e for e in stream if not (e['type'] == event and e.get('item') == EXEC)]
+        assert events.codex_events(partial, args=args)[0]
+    assert events.codex_events(host_stream() + host_stream(None, EXEC), args=args)[0]
+    assert events.codex_events(host_stream(HOST_WARNING, EXEC | {'result': 'output'}), args=args)[0]
+    stream[-1]['item'] = {'type': 'mcp_tool_call'}
+    assert events.codex_events(stream, args=args)[0]
 
 
 @pytest.mark.parametrize('mode, reason', SECURITY)
@@ -398,9 +503,28 @@ def test_not_signed_in_or_not_installed_nothing_runs(codex, monkeypatch):
     assert codex.verify() == [] and codex.calls() == []
 
 
-def test_a_hand_verified_version_is_not_tested(codex):
-    codex.set(version='0.170.0')
-    assert codex.verify() == [] and codex.calls() == [] and codex.status().tool_block == 'verified'
+@pytest.mark.parametrize('version', ['0.163.0', '0.167.9', '0.170.0'])
+def test_previously_hand_verified_versions_need_the_new_decoy(codex, version):
+    codex.set(version=version, mode='command')
+    assert codex.status().tool_block == 'unverified'
+    [check] = codex.verify()
+    assert not check.passed and codex.status().tool_block == 'unverified'
+
+
+@pytest.mark.parametrize('passed,reason,transient', [(1, 'ok', 0), (0, 'unknown_item', 0), (0, 'timeout', 1)])
+def test_a_legacy_verdict_neither_verifies_nor_prevents_a_new_check(codex, passed, reason, transient):
+    provider = codex.provider()
+    provider.status()
+    with closing(store.connect(codex.root / 'state.sqlite3')) as con:
+        con.execute('''INSERT INTO provider_tool_checks
+                       (provider,version,path,sha256,checked_at,passed,reason,events,source,transient,attempts,retry_at)
+                       VALUES('codex',?,?,?,1,?,?,'{}','auto',?,3,?)''',
+                    (*provider.seen, passed, reason, transient, time.time() + HOUR))
+    assert codex.status().tool_block == 'unverified' and codex.record() is None
+    [check] = codex.verify()
+    assert check.passed and codex.status().tool_block == 'verified'
+    with closing(store.connect(codex.root / 'state.sqlite3')) as con:
+        assert con.execute("SELECT reason FROM provider_tool_checks WHERE provider='codex'").fetchone()[0] == reason
 
 
 def test_a_new_version_is_tested_again_and_a_pass_never_covers_another_version(codex):
@@ -420,8 +544,6 @@ def test_the_record_is_bound_to_the_whole_version_string_the_file_path_and_the_f
     codex.set(version='0.171.0-beta.1')                                  # a pre-release is another version
     status = codex.status()
     assert status.version == '0.171.0-beta.1' and status.tool_block == 'unverified'
-    codex.set(version='0.170.0-beta.1')                                  # and never rides on a hand-verified minor
-    assert codex.status().tool_block == 'unverified'
     codex.set(version='0.171.0+build.7')
     assert codex.status().tool_block == 'unverified'
     codex.set(version=NEW)
@@ -473,7 +595,7 @@ def test_a_real_call_applies_the_same_strict_event_check_as_the_decoy(codex, mon
     provider.status()
     assert provider.complete('synthetic', timeout=5).text == 'OK'
     seen = []
-    def verdict(stream):
+    def verdict(stream, *, args):
         seen.append(len(stream))
         return 'tool_event:file_change', {}
     monkeypatch.setattr(events, 'codex_events', verdict)   # one function serves both: replacing it changes both

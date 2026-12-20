@@ -1,5 +1,17 @@
 # Changelog / 변경 기록
 
+## Unreleased
+
+### 한국어
+
+- Codex의 코드 실행 호스트와 브라우저 등 추가 도구를 끕니다. 0.179.0에서 실행이 차단된 `exec` 시도는 명령과 경고가 모두 차단을 확인할 때만 통과합니다. 다른 도구 호출이나 알 수 없는 동작이 섞이면 요약을 중단합니다.
+- 이전 도구 차단 확인은 새 명령에 적용하지 않습니다. 0.163–0.167과 0.170을 포함해 모든 Codex 버전은 새 미끼 파일 시험을 통과해야 다시 ‘확인됨’으로 표시됩니다. 시험에는 회의 내용을 보내지 않습니다.
+
+### English
+
+- Codex now runs with the Code Mode host, browser access and other tools disabled. A blocked `exec` attempt in 0.179.0 is accepted only when both the command and the CLI warning confirm the host is disabled. Any other tool call or unknown activity stops the summary.
+- Previous tool checks no longer apply. All Codex versions, including 0.163–0.167 and 0.170, must pass the new decoy file check to be marked verified again. The check sends no meeting content.
+
 ## 0.0.19
 
 ### 한국어
