@@ -23,10 +23,15 @@ def timeout_for(stage, duration=0):
             'second_pass': max(1200, 1.5 * duration)}.get(stage, 900)
 
 
+# The group is a session we started, so EPERM cannot be a foreign process: on macOS killpg
+# reports EPERM when only unreaped zombies are left (measured 2026-12-20). Both mean "nothing to signal".
+GONE = (ProcessLookupError, PermissionError)
+
+
 def _signal(group, sig):
     try:
         os.killpg(group, sig)
-    except ProcessLookupError:
+    except GONE:
         pass
 
 
@@ -37,7 +42,7 @@ def terminate(process, grace=10):
         process.poll()
         try:
             os.killpg(process.pid, 0)
-        except ProcessLookupError:
+        except GONE:
             break
         time.sleep(min(.05, max(0, deadline - time.monotonic())))
     _signal(process.pid, signal.SIGKILL)

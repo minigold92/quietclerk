@@ -4,11 +4,13 @@
 
 ### 한국어
 
+- Codex 등 외부 프로그램이 시간 초과로 정리되는 순간 마침 끝나면, macOS가 내는 오류 때문에 시간 초과가 ‘실행할 수 없음’으로 잘못 기록되던 문제를 고쳤습니다. 이제 정상적으로 시간 초과로 처리되고 다시 시도합니다.
 - Codex의 코드 실행 호스트, 하위 에이전트, 브라우저 등을 끕니다. 0.179.0에서 `exec` 시도는 명령과 경고가 모두 실행 차단을 확인하고 한 번만 시도했을 때 통과합니다. 다른 도구 호출이나 알 수 없는 동작이 섞이면 요약을 중단합니다.
 - 0.163–0.167과 0.170을 포함한 모든 Codex 버전은 새 미끼 파일 시험을 통과해야 다시 ‘확인됨’으로 표시됩니다. 모델·속도·추론 강도를 바꾸면 새 설정으로 통과한 기록이 있는지 확인하고 없으면 다시 시험합니다. 시험에는 회의 내용을 보내지 않습니다.
 
 ### English
 
+- When an external program such as Codex happened to exit just as a timeout was cleaning it up, macOS returned an error that turned the timeout into "cannot execute". It is now recorded as a timeout and retried.
 - Codex now runs with the Code Mode host, subagents, browser access and other tools disabled. In 0.179.0, a single blocked `exec` attempt is accepted only when both the command and the CLI warning confirm the host is disabled. Any other tool call or unknown activity stops the summary.
 - All Codex versions, including 0.163–0.167 and 0.170, must pass the new decoy file check to be marked verified again. Changing the model, speed or reasoning effort triggers a new check unless that configuration has already passed. The check sends no meeting content.
 

@@ -69,6 +69,23 @@ time.sleep(60)
     assert not alive(child_pid)
 
 
+def test_a_child_that_dies_between_checks_still_reports_a_timeout(monkeypatch):
+    # macOS: killpg on a process group whose leader is an unreaped zombie raises PermissionError,
+    # not ProcessLookupError (measured 200/200, 2026-12-20). Under load the child dies between
+    # poll() and the probe; the timeout must not turn into an OSError ("cannot execute").
+    real = os.killpg
+
+    def killpg(group, sig):
+        if sig == 0:
+            raise PermissionError(1, 'Operation not permitted')
+        real(group, sig)
+
+    monkeypatch.setattr(procs.os, 'killpg', killpg)
+    with pytest.raises(procs.StageTimeout):
+        procs.run([sys.executable, '-c', 'import time; time.sleep(60)'], capture_output=True,
+                  timeout=.5, grace=2)
+
+
 def test_contract_timeouts():
     assert procs.timeout_for('convert', 2100) == 420
     assert procs.timeout_for('diarize', 2100) == 1050
