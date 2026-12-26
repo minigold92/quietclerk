@@ -122,7 +122,8 @@ def read_view(con, job, turns, texts, meta=None):
 
 def stage_view(ctx, meta=None):
     """Scratch changes are detected against the last publication, never cached user text."""
-    turns, texts = ctx.load('turns'), ctx.load('correct')['texts']
+    turns, corrected = ctx.load('turns'), ctx.load('correct')
+    texts = corrected['texts']
     speakers, edits = _stored(ctx.con, ctx.job['job_id'])
     dropped = []
     run = ctx.con.execute('SELECT mode FROM runs WHERE run_id=?', (ctx.run_id,)).fetchone()
@@ -137,7 +138,10 @@ def stage_view(ctx, meta=None):
     if len(filtered) != len(edits):
         dropped.append('transcript_edits_dropped')
     ctx.override_state = {'speakers': list(speakers.values()), 'edits': list(filtered.values())}
-    return (*_effective(turns, texts, meta, speakers, filtered), dropped)
+    turns, texts, meta = _effective(turns, texts, meta, speakers, filtered)
+    from .meeting_review import apply_checks
+    apply_checks(turns, texts, corrected)
+    return turns, texts, meta, dropped
 
 
 def fingerprint(ctx):
@@ -270,6 +274,8 @@ def _rewrite(con, job, settings, payload, speakers, edits):
                              'overrides': {'speakers': list(speakers.values()), 'edits': list(edits.values())}}
     try:
         turns, texts, meta = _effective(payload['turns'], payload['correct']['texts'], payload['classify']['meta'], speakers, edits)
+        from .meeting_review import apply_checks
+        apply_checks(turns, texts, payload['correct'])
         props, current_body = notes.parse_note(notes.find_existing(output, job).read_bytes())
         language = 'en' if b'## Meeting record' in current_body else 'ko'
         engines = {'transcribe': props.get('pipeline_asr', []), 'postprocess': props.get('pipeline_llm', []),

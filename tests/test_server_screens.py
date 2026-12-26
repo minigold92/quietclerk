@@ -1094,6 +1094,9 @@ def test_classes_the_word_list_and_review_chips_add_are_styled():
 # The review codes the engine writes, in words. The meaning must match what render.py writes into the note ("Review needed"):
 # the words in SAME_MEANING are used by both sentences, so a change on either side shows up here.
 REASON_WORDS = {
+    'correction_review': ('뜻이 달라질 수 있어 교정하지 않은 줄이 있어요. 원음을 확인해 주세요', 'Some edits could change the meaning. Check the original audio'),
+    'claim_review': ('정정이나 조건을 놓쳤을 수 있어요. ‘근거 확인’ 표시를 확인해 주세요', 'Check the source for missing evidence, corrections or conditions'),
+    'speaker_uncertain': ('말이 겹치거나 시각이 불분명한 줄의 화자를 확인해 주세요', 'Check the speaker where voices overlap or timing is unclear'),
     'asr_dropped': ('받아쓰기에서 환각·반복이 의심되는 구간을 뺐어요. 원음을 확인해 주세요',
                     'Transcription left out parts that looked like hallucination or repetition. Check the recording'),
     'asr_beam_fallback': ('여러 후보를 비교할 수 없어 한 후보로 받아쓴 구간이 있어요. 원음을 확인해 주세요',
@@ -1110,6 +1113,9 @@ REASON_WORDS = {
     'summary_review': ('요약에 확인 필요 항목이 있어요', 'The summary has items to check'),
 }
 SAME_MEANING = {
+    'correction_review': (['교정', '원음'], ['edits', 'meaning']),
+    'claim_review': (['정정', '조건'], ['corrections', 'conditions']),
+    'speaker_uncertain': (['겹치', '화자'], ['speaker', 'overlap']),
     'asr_dropped': (['환각·반복'], ['hallucination', 'repetition']),
     'asr_beam_fallback': (['한 후보', '원음'], ['one candidate', 'recording']),
     'speaker_review': (['화자', '상한'], ['speaker', 'cap', 'confidence']),

@@ -349,12 +349,18 @@ class MLXBackend:
             capped.extend(piece_capped)
         return rows, capped
 
+    def _second_windows(self, samples, sr):
+        spans = self.settings.get('focus_spans')
+        if spans is None:
+            return balanced_chunks(samples, sr, SECOND_PASS_CHUNK_SEC)
+        return [(round(start * sr), round(end * sr)) for _, start, end in spans]
+
     def _transcribe_cohere(self, wav, lang, *, role, words=True):
         """First pass: quiet cuts, beam search and word times. Second pass: greedy 30 s segment rows."""
         from mlx_audio.stt import load
         audio, sr = read_audio(wav)
         model = CohereDecoder(load(self._model(role)), beam_size(self.settings) if words else 1)
-        chunks = quiet_chunks(audio, sr) if words else balanced_chunks(len(audio), sr, SECOND_PASS_CHUNK_SEC)
+        chunks = quiet_chunks(audio, sr) if words else self._second_windows(len(audio), sr)
         rows_all, dropped = [], []
         silent = self._silence_check(audio, sr)
         for index, (first, last) in enumerate(chunks):
@@ -393,7 +399,7 @@ class MLXBackend:
         terms = bias_terms(self.settings)
         silent = self._silence_check(audio, sr)
         words, dropped = [], []
-        for first, last in balanced_chunks(len(audio), sr, SECOND_PASS_CHUNK_SEC):
+        for first, last in self._second_windows(len(audio), sr):
             chunk = audio[first:last]
             limit = token_limit(len(chunk) / sr, whisper=True)
             options = {'path_or_hf_repo': self._model('whisper'), 'language': lang,

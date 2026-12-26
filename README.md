@@ -59,7 +59,13 @@ does the same job with hardware you probably own:
   deadline. Every sentence ends with links like `[[#^t12|01:23]]` to the transcript line it came
   from, so you can check it in seconds. Owners, deadlines and numbers are then checked against those
   lines in code; anything the cited line does not say is marked for review, and "next Friday" becomes
-  a date.
+  a date. **Check audio** marks lines kept as transcribed when an edit could change a number,
+  date or negation. **Check speaker** marks overlapping or ambiguous voices. **Check source**
+  also flags possible questions mistaken for decisions and corrections in the next turn.
+  Tasks with insufficient evidence stay under **Review needed**, outside the checklist.
+  Play the timestamp to verify. Shared recognition errors and later corrections can slip through.
+  Use **Redo from scratch** for the new speaker and correction checks on older recordings;
+  re-summarizing reuses their existing transcript.
 - **Your edits survive.** Change the title, tick tasks or write notes in Obsidian; re-running the
   summary rewrites only the engine's section.
 - **Name the speakers, fix the transcript.** Hear a sample of each voice, confirm a name once and it
@@ -374,6 +380,14 @@ The script said "Harbor Bikes"; the transcript heard "Arbor". The full input, sc
 intermediate file are in [docs/examples/demo-meeting-en](docs/examples/demo-meeting-en).
 </details>
 
+### Compare a stored summary with a new one
+
+From the repository, run `python scripts/compare_meetings.py --root ~/QuietClerk --job ID --output NEW_FOLDER --use-configured-provider`
+with the engine Python. **This sends the corrected transcript of each selected work meeting to your configured,
+consented summary provider.** Provider order and local-only mode still apply. Repeat `--job` for up to five
+meetings. Add `--history` for local matches to earlier notes. Open `comparison.html` in the new folder;
+this does not re-transcribe audio or replace published notes.
+
 ## Configuration
 
 Settings live in `~/QuietClerk/settings.toml` and are edited on the **Settings** screen. Changes
@@ -400,6 +414,8 @@ apply from the next recording.
 | `vocabulary.replace` | — | Exact fixes applied locally after transcription, e.g. `{from = "책 마루", to = "책마루"}` |
 | `summary.sections` | — | Section headings per meeting type, e.g. `{meeting = ["Decisions", "Tasks", "Risks"]}`; the key summary and citations are fixed |
 | `summary.instructions` | — | A short preference for summaries (up to 500 characters) |
+| `second_pass.focused` | — | With a second pass selected, check up to 12 key passages locally instead of producing a full reference transcript. Off by default |
+| `review.history` | — | Show related earlier decisions and unchecked tasks from the same notes folder when opening work minutes. Local only, off by default |
 | `memo.enabled` | `false` | Process recordings shorter than `min_duration_sec` (but at least `memo.min_sec`, default 10 s) as voice memos |
 | `daily_note.path` | — | Daily note to link each meeting from, e.g. `~/Vault/Daily/{date}.md` (must be in the same vault) |
 

@@ -154,7 +154,7 @@ def test_english_prompts_and_structured_machine_ids(monkeypatch):
     def answer(prompt):
         calls.append(prompt)
         if "Transcript to correct (JSON):" in prompt:
-            return json.dumps([{"id": i, "text": "English speech"} for i in range(3)])
+            return json.dumps([{"id": i, "text": f"English speech {i}"} for i in range(3)])
         if "Classify the transcript" in prompt:
             return json.dumps({**BASE_REPLY, "title": "Library application redesign", "topics": ["Library"],
                                "speakers": [{"label": "S1", "role": "Lead", "name": None}]})

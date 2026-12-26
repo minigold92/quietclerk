@@ -78,7 +78,10 @@ export function createTranscript({jobId, fallback, names, isRunning, onRunning, 
             openEdit(i);
           }
         }} : null}, body);
+    const review = fallback[i]?.id === line.id ? fallback[i] : null;
     return h('div', {class: 'tx-body'}, text,
+      review?.check_speaker ? chip('warn', '!', L('화자 확인', 'Check speaker')) : null,
+      review?.check_audio && !line.edited ? chip('warn', '!', L('원음 확인', 'Check audio')) : null,
       line.edited ? h('p', {class: 'tx-meta small'}, chip('line', '✎', L('고침', 'Edited')), ' ',
         btn({small: true, kind: 'ghost', engine: true, disabled: !editable(), label: L('원문으로', 'Restore original'), act: 'restore',
           aria: L(`${stamp(line.start)} 줄을 원문으로 되돌리기`, `Restore the original text of the line at ${stamp(line.start)}`), on: {click: () => restore(i)}})) : null,

@@ -280,6 +280,13 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
     starts = {line_id(i): t['start'] for i, t in enumerate(turns)}
     title = meta.get('title') or f'{recorded:%Y-%m-%d %H:%M} ' + ('Recording' if en else '녹음')
     reasons = list(dict.fromkeys([n for n in notes if 'failed' in n] + list(review_reasons)))
+    protected = {n.split(':', 1)[1] for n in notes if n.startswith('correction_review:')}
+    if protected:
+        reasons.append('correction_review')
+    if any(t.get('audio_check') for t in turns):
+        reasons.append('audio_disagreement')
+    if any(t.get('speaker_uncertain') for t in turns):
+        reasons.append('speaker_uncertain')
     if dropped:
         reasons.append('asr_dropped')
     if speaker_review:
@@ -294,6 +301,14 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
     summary = replace_speaker_names(summary, meta.get('speakers', {}))
     tasks, summary = split_tasks(safe_summary(summary))
     messages = {
+        'audio_disagreement': ('Two transcriptions disagree or one is incomplete. Check the audio at the marked times.',
+                               '두 받아쓰기가 다르거나 일부가 빠졌습니다. 표시된 시각의 원음을 확인해 주세요.'),
+        'correction_review': ('Some automatic edits could change the meaning. Check the original transcription.',
+                              '자동 교정으로 뜻이 바뀔 수 있어 원래 받아쓰기를 남겼습니다. 원음을 확인해 주세요.'),
+        'claim_review': ('Check the cited speech for corrections, conditions or missing evidence.',
+                         '근거가 없거나 정정·조건을 놓쳤을 수 있습니다. ‘근거 확인’ 표시를 확인해 주세요.'),
+        'speaker_uncertain': ('Check the speaker where voices overlap or timing is unclear.',
+                              '목소리가 겹치거나 발언 시각이 불분명한 곳은 화자를 확인해 주세요.'),
         'asr_dropped': ('ASR omitted suspected hallucination/repetition; check the recording.',
                         '받아쓰기에서 환각·반복 의심 구간을 제외했습니다. 원음을 확인해 주세요.'),
         'asr_beam_fallback': ('Some audio was transcribed with just one candidate because comparison was unavailable. Check the recording.',
@@ -311,7 +326,12 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
     }
     warnings = [messages[reason][0 if en else 1] for reason in dict.fromkeys(reasons) if reason in messages]
     if warnings:
-        summary += '\n\n' + ('## Review needed' if en else '## 확인 필요') + '\n' + '\n'.join('- ' + w for w in warnings)
+        heading = '## Review needed' if en else '## 확인 필요'
+        warning_text = '\n'.join('- ' + w for w in warnings)
+        if heading in summary.splitlines():
+            summary = re.sub(r'(?m)^' + heading + '$', lambda match: heading + '\n' + warning_text, summary, count=1)
+        else:
+            summary += '\n\n' + heading + '\n' + warning_text
     tasks = [link_citations(t, starts, reasons) for t in tasks]
     summary = link_citations(shape_summary(summary), starts, reasons)
     speakers = meta.get('speakers', {})
@@ -351,6 +371,10 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
         speaker = speakers.get(turn['speaker'], {})
         label = (f'{speaker["name"]} ({turn["speaker"]})'
                  if speaker.get('confirmed') and speaker.get('name') else turn['speaker'])
+        if turn.get('speaker_uncertain'):
+            label += ' · Check speaker' if en else ' · 화자 확인'
+        if line_id(i) in protected or turn.get('audio_check'):
+            label += ' · Check audio' if en else ' · 원음 확인'
         generated += [f'**[{stamp(turn["start"])}] {safe_text(label)}**: {safe_text(text)} ^{line_id(i)}', '']
     return props, '\n'.join(generated).rstrip(), tasks
 

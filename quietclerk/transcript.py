@@ -1,4 +1,11 @@
 """Combine ASR words with diarization segments into speaker turns."""
+import re
+
+# Pause/sentence breaks after eight seconds; never split an aligned word.
+SOFT_LIMIT = 8
+HARD_LIMIT = 18
+BOUNDARY = re.compile(r'[.!?。？！][”’"\'）)]*$')
+OWNERSHIP = re.compile(r'제가|저희가|맡|드릴게|할게|하겠습니다|께서|담당|\bI(?:[’\']ll| will)\b', re.I)
 
 
 def artifact_rows(value, key='words'):
@@ -15,33 +22,87 @@ def assign_speakers(words, diar):
     """Give each word the diarization speaker it overlaps most; zero-overlap words take the nearest segment."""
     words, diar = artifact_rows(words), artifact_rows(diar, 'segments')
     out = []
+    first = 0
+    previous = None
     for w in words:
+        # Both inputs are ordered by start time. A long segment can enclose a short one.
+        while first < len(diar) and diar[first]['end'] <= w['start']:
+            if previous is None or diar[first]['end'] > previous['end']:
+                previous = diar[first]
+            first += 1
         best, best_ov = None, 0.0
-        for d in diar:
-            ov = min(w["end"], d["end"]) - max(w["start"], d["start"])
-            if ov > best_ov:
-                best, best_ov = d["speaker"], ov
-        if best is None and diar:
-            mid = (w["start"] + w["end"]) / 2
-            best = min(diar, key=lambda d: min(abs(mid - d["start"]), abs(mid - d["end"])))["speaker"]
-        out.append({**w, "speaker": best})
+        competing = False
+        for j in range(first, len(diar)):
+            d = diar[j]
+            if d['start'] >= w['end'] and d['start'] > w['start']:
+                break
+            ov = min(w['end'], d['end']) - max(w['start'], d['start'])
+            if ov <= 0 and not (w['start'] == w['end'] and d['start'] <= w['start'] < d['end']):
+                continue
+            if best and best['speaker'] != d['speaker']:
+                # A word straddling a speaker change isn't necessarily simultaneous speech.
+                shared = min(best['end'], d['end'], w['end']) - max(best['start'], d['start'], w['start'])
+                competing |= shared >= min(.08, (w['end'] - w['start']) / 2) or min(ov, best_ov) >= .4 * (w['end'] - w['start'])
+            if best is None or ov > best_ov:
+                best, best_ov = d, ov
+        if best is None:
+            mid = (w['start'] + w['end']) / 2
+            following = diar[first] if first < len(diar) else None
+            best = previous
+            if following and (not best or following['start'] - mid < mid - best['end']):
+                best = following
+            competing = not best or max(mid - best['end'], best['start'] - mid) > .5
+        row = {**w, 'speaker': best['speaker'] if best else None}
+        if competing:
+            row['speaker_uncertain'] = True
+        out.append(row)
     return out
 
 
 def turns(words, diar, gap=1.5):
-    """Consecutive words of one speaker (pause < gap s) form a turn. Speakers become S1, S2, … by first appearance."""
-    names: dict = {}
-    result = []
-    for w in assign_speakers(words, diar):
-        text = w["text"].strip()
+    """Build bounded evidence spans without changing the order or duplicating words."""
+    names, result = {}, []
+    parts = []
+    total = disputed = 0.0
+    owner_risk = False
+
+    def finish():
+        if not parts:
+            return
+        text = ' '.join(parts)
+        row = {'start': start, 'end': end, 'speaker': speaker, 'text': text}
+        # A short backchannel should not invalidate an entire explanation. Keep
+        # local uncertainty on ownership words even if the rest was clear.
+        if disputed:
+            row['uncertain_share'] = round(disputed / total, 4)
+        if owner_risk or disputed >= total * .30 or text.count('안녕하세요') > 1:
+            row['speaker_uncertain'] = True
+        result.append(row)
+
+    for word in assign_speakers(words, diar):
+        text = word['text'].strip()
         if not text:
             continue
-        spk = names.setdefault(w["speaker"], f"S{len(names) + 1}")
-        if result and result[-1]["speaker"] == spk and w["start"] - result[-1]["end"] < gap:
-            result[-1]["end"] = w["end"]
-            result[-1]["text"] += " " + text
-        else:
-            result.append({"start": w["start"], "end": w["end"], "speaker": spk, "text": text})
+        label = names.setdefault(word['speaker'], f'S{len(names) + 1}')
+        if parts:
+            pause = word['start'] - end
+            if (label != speaker or pause >= gap or word['end'] - start > HARD_LIMIT or
+                    (end - start >= SOFT_LIMIT and (pause >= .35 or BOUNDARY.search(parts[-1])))):
+                finish()
+                parts.clear()
+        if not parts:
+            start = end = word['start']
+            speaker = label
+            total = disputed = 0.0
+            owner_risk = False
+        parts.append(text)
+        end = max(end, word['end'])
+        weight = max(.05, word['end'] - word['start'])
+        total += weight
+        if word.get('speaker_uncertain'):
+            disputed += weight
+            owner_risk |= bool(OWNERSHIP.search(text))
+    finish()
     return result
 
 

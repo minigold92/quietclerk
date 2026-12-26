@@ -75,6 +75,10 @@ const modelNames = (rows) => {
 // (and the marks quality.py puts in the text: ‘check source’ / ‘근거 확인’, ‘Check numbers’ / ‘숫자 확인’). The last two codes
 // (contract §10.8 A/B, "Redo from scratch" dropping your names, merges or edited lines) have no line in the note, only this one.
 const REASONS = {
+  audio_disagreement: ['두 받아쓰기가 다르거나 일부가 빠졌어요. 표시된 시각의 원음을 확인해 주세요', 'Two transcriptions disagree or one is incomplete. Check the audio at the marked times'],
+  correction_review: ['뜻이 달라질 수 있어 교정하지 않은 줄이 있어요. 원음을 확인해 주세요', 'Some edits could change the meaning. Check the original audio'],
+  claim_review: ['정정이나 조건을 놓쳤을 수 있어요. ‘근거 확인’ 표시를 확인해 주세요', 'Check the source for missing evidence, corrections or conditions'],
+  speaker_uncertain: ['말이 겹치거나 시각이 불분명한 줄의 화자를 확인해 주세요', 'Check the speaker where voices overlap or timing is unclear'],
   type_uncertain: ['회의 유형이 확실하지 않아요', 'The meeting type is uncertain'],
   language_uncertain: ['언어가 섞여 있어요', 'Mixed languages'],
   summary_review: ['요약에 확인 필요 항목이 있어요', 'The summary has items to check'],
@@ -285,9 +289,21 @@ export async function mount({content, jobId}) {
       'aria-label': L(`${at} 구간 듣기 (${cite.id})`, `Play from ${at} (${cite.id})`)}, at);
   };
 
+  function related(item) {
+    const cite = item.cites[0];
+    if (!cite?.ok || !data.history?.length) return null;
+    const links = data.history.filter(link => link.source === cite.id);
+    if (!links.length) return null;
+    return h('details', {class: 'small'}, h('summary', null, L('관련 있을 수 있는 이전 회의', 'Possibly related earlier meetings')),
+      links.map(link => h('p', null,
+        h('a', {href: '/notes/' + encodeURIComponent(link.job_id)}, link.date), ' · ',
+        link.kind === '미체크 업무' ? L('미체크 업무', 'Unchecked task') : L('이전 결정 초안', 'Earlier draft decision'),
+        link.change ? L(' · 변경 여부 확인', ' · Check for changes') : '', ' — ', link.text)));
+  }
+
   function sectionView(section, names) {
     const list = h('ul', null, section.items.map((item) => h('li', {class: item.task ? 'task' : null},
-      nameSpeakers(item.text, names), ' ', item.cites.map((cite) => [evidence(cite), ' ']))));
+      nameSpeakers(item.text, names), ' ', item.cites.map((cite) => [evidence(cite), ' ']), related(item))));
     if (section.kind === 'review') return h('div', {class: 'callout'}, h('h2', null, section.heading), list);
     return h('div', {class: 'sec'}, h('h2', null, section.heading), list,
       section.kind === 'tasks' ? h('p', {class: 'small muted'}, names.size

@@ -46,6 +46,8 @@ def run(stage, inputs, output, settings, backend):
         if any(row.get('why') not in ('repetition', 'silence_phrase', 'token_cap') for row in dropped):
             raise InvalidOutput('invalid dropped reason')
         result = {'words': rows, 'dropped': dropped, 'replaced': replaced}
+        if stage == 'second_pass' and 'focus_spans' in settings:
+            result['focus_spans'] = settings['focus_spans']
         if isinstance(raw, dict) and raw.get('review_reasons'):
             result['review_reasons'] = raw['review_reasons']
     temporary = Path(str(output) + '.part')

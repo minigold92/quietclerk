@@ -391,11 +391,11 @@ def test_F10_non_text_responses_follow_validation_fallback(monkeypatch, stage, r
         return response
     def valid(prompt):
         calls.append('second')
-        return (json.dumps([{'id': i, 'text': 'fixed'} for i in range(len(TURNS))]) if stage == 'correct'
+        return (json.dumps([{'id': i, 'text': f'fixed {i}'} for i in range(len(TURNS))]) if stage == 'correct'
                 else '## 핵심 요약\n- 합성 요약 [t1]')
     engines(monkeypatch, {'codex': invalid, 'claude': valid})
     if stage == 'correct':
-        assert postprocess.correct(TURNS, [])[0] == ['fixed'] * len(TURNS)
+        assert postprocess.correct(TURNS, [])[0] == [f'fixed {i}' for i in range(len(TURNS))]
     else:
         assert postprocess.summarize(TURNS, [t['text'] for t in TURNS], BASE_REPLY)[1] == 'claude'
     assert calls == ['first', 'first', 'second']

@@ -31,7 +31,7 @@ LIST_SEPARATOR = os.pathsep   # QC_EXTRA_INBOXES is a PATH-style list; a path wi
 DEFAULTS = {'root': str(Path.home() / 'QuietClerk'), 'inbox': None, 'output': None, 'extra_inboxes': [],
             'since': '', 'min_duration_sec': 300, 'stable_sec': 60,
             'language.mode': 'auto', 'language.default': 'en', 'asr.model': 'cohere-nano', 'asr.beam_size': 4,
-            'second_pass.model': 'off',
+            'second_pass.model': 'off', 'second_pass.focused': False, 'review.history': False,
             'notes.output_language': 'same', 'providers.order': [],
             'providers.local_only': False, 'providers.consent': {},
             'providers.allow_unverified': [], 'providers.ollama.model': '',

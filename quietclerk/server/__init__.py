@@ -332,6 +332,9 @@ def note_view(runtime, job_id):
             not isinstance(meta, dict) or not isinstance(summary, dict) or not isinstance(summary.get('text'), str)):
         return result
     lines, spans = [], {}
+    flags = corrected.get('notes', [])
+    checks = corrected.get('audio_checks', {})
+    protected = {n.split(':', 1)[1] for n in flags if isinstance(n, str) and n.startswith('correction_review:')} if isinstance(flags, list) else set()
     for index, (turn, text) in enumerate(zip(turns[:20000], texts)):
         start, end = (_seconds(turn.get('start')), _seconds(turn.get('end'))) if isinstance(turn, dict) else (None, None)
         if start is None or end is None or not isinstance(text, str):
@@ -339,6 +342,10 @@ def note_view(runtime, job_id):
         ident = f't{index + 1}'
         spans[ident] = (start, end)
         lines.append({'id': ident, 'start': start, 'end': end, 'speaker': _text(turn.get('speaker'), 32), 'text': text[:4000]})
+        if ident in protected or (isinstance(checks, dict) and checks.get(ident)):
+            lines[-1]['check_audio'] = True
+        if turn.get('speaker_uncertain') is True:
+            lines[-1]['check_speaker'] = True
     path, props, state = _find_note(notes, Path(runtime.settings.get('output')), row)
     speakers = []
     labels = meta.get('speakers') if isinstance(meta.get('speakers'), dict) else {}
@@ -362,6 +369,10 @@ def note_view(runtime, job_id):
         reasons = []
     reasons = reasons if isinstance(reasons, list) else []
     status = props.get('status') if props.get('status') in ('draft', 'reviewed') else None
+    if runtime.settings.get('review.history') and props.get('division') == 'work' and row['status'] == 'done':
+        from ..meeting_review import history_for
+        with closing(store.connect(runtime.db)) as con:
+            result['history'] = history_for(con, root, runtime.settings.get('output'), row, meta, summary['text'])
     return result | {
         'found': True, 'note_state': state, 'note_path': str(path) if path else None, 'status': status,
         'title': _text(props.get('title'), 300) or _text(meta.get('title'), 300),

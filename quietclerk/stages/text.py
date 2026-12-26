@@ -47,11 +47,31 @@ def _turns(ctx, out):
 
 
 def _correct(ctx, out):
+    turns, alt = ctx.load('turns'), ctx.load('second_pass')
+    spans = alt.get('focus_spans') if isinstance(alt, dict) else None
+    if spans is not None and any(not 0 <= i < len(turns) or
+                                 (turns[i]['start'], turns[i]['end']) != (start, end)
+                                 for i, start, end in spans):
+        raise ValueError('second pass evidence changed')
+    # Disjoint snippets aren't continuous context. Compare them locally instead
+    # of concatenating unrelated utterances into the correction prompt.
     with _legacy_llm(ctx):
         texts, notes = postprocess.correct(
-            ctx.load('turns'), _artifact_rows(ctx.load('second_pass')), processing_language(ctx),
+            turns, _artifact_rows(alt) if spans is None else [], processing_language(ctx),
             parallel=ctx.settings.get('providers.parallel', config.DEFAULTS['providers.parallel']))
-    artifacts.write_json(out, {'texts': texts, 'notes': notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])})
+    result = {'texts': texts, 'notes': notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])}
+    if spans is not None:
+        from ..meeting_review import disagreement
+        from ..transcript import window_text
+        checks = {}
+        for i, start, end in spans:
+            other = window_text(alt, start, end, pad=0)
+            flags = disagreement(texts[i], other)
+            if any(d['start'] < end and d['end'] > start for d in alt['dropped']):
+                flags.append('truncated')
+            checks[postprocess.line_id(i)] = flags
+        result['audio_checks'] = checks
+    artifacts.write_json(out, result)
 
 
 def _classify(ctx, out):
@@ -67,20 +87,25 @@ def _classify(ctx, out):
     artifacts.write_json(out, {'meta': meta, 'engine': engine})
 
 
-def _summarize(ctx, out):
+def summarize_meeting(ctx, turns, texts, meta, language):
+    """One policy, prompt and verification path for published and comparison drafts."""
     reasons = []
-    meta = ctx.load('classify')['meta']
-    turns, texts, _, _ = overrides.stage_view(ctx, meta)
     with _legacy_llm(ctx):
-        text, engine = postprocess.summarize(turns, texts, meta, output_language(ctx),
+        text, engine = postprocess.summarize(turns, texts, meta, language,
                                              recorded_at=ctx.job['recorded_at'], review_reasons=reasons,
                                              settings=ctx.settings)
-    artifacts.write_json(out, {'text': text, 'engine': engine, 'review_reasons': reasons})
+    return {'text': text, 'engine': engine, 'review_reasons': reasons}
+
+
+def _summarize(ctx, out):
+    meta = ctx.load('classify')['meta']
+    turns, texts, _, _ = overrides.stage_view(ctx, meta)
+    artifacts.write_json(out, summarize_meeting(ctx, turns, texts, meta, output_language(ctx)))
 
 
 def stages():
     return (
-        Stage('turns', 'turns.json', ('transcribe', 'diarize'), lambda c: {'rule_version': 1, 'gap_sec': 1.5}, _turns),
+        Stage('turns', 'turns.json', ('transcribe', 'diarize'), lambda c: {'rule_version': 3, 'gap_sec': 1.5}, _turns),
         Stage('correct', 'corrected.json', ('turns', 'second_pass'), lambda c: {
             **_llm_params(c), 'prompt_version': postprocess.CORRECT_PROMPT_VERSION,
             'chunk_turns': config.CORRECT_CHUNK_TURNS}, _correct),

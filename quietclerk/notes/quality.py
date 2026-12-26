@@ -8,9 +8,10 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from ..fidelity import CONTRAST, NEGATIVE, OPEN, REVISION, overstates, question, spoken_forms
 from ..postprocess import CITATION
 
-TASK = re.compile(r'^\s*- \[[ xX]\]\s+')
+TASK = re.compile(r'^\s*[-*] \[[ xX]\]\s+')
 TASK_FIELDS = re.compile(r'\(([^()/\n]+)\s*/\s*([^/\n]+)\)(?=\s*(?:\[t\d|$|[.!]))')
 UNASSIGNED = {'담당 미정', '미정', '없음', 'owner unassigned', 'unassigned', 'unknown', 'tbd', 'none'}
 NO_DEADLINE = {'기한 미정', '미정', '없음', 'deadline unset', 'no deadline', 'not set', 'unknown', 'tbd', 'none'}
@@ -31,6 +32,8 @@ VOLUNTEER = re.compile(r'제가|내가|저희가|겠습니다|겠어요|겠고|[
                        r'하기로|할 건데|할 거예요|맡|'
                        r'\bI(?:\s+will|[’\']ll|\s+can)\b|\bwe(?:\s+will|[’\']ll)\b', re.I)
 ASSENT = re.compile(r'^\s*(?:네|예|넵|알겠습니다|알겠어요|좋아요|좋습니다|그럴게요|ok|okay|sure|yes)\b', re.I)
+ASSIGNMENT = re.compile(r'담당|맡|주세요|주십시오|부탁|하기로|진행합니다|작성합니다|'
+                        r'\b(?:please|assigned|will|responsible|agreed)\b', re.I)
 UNVERIFIED = {'ko': '근거 확인', 'en': 'check source'}
 # Spoken-English numerals in Korean ASR ("스프린트 포") and clock times said as "네 시 반".
 TRANSLITERATED = {'원': 1, '투': 2, '쓰리': 3, '스리': 3, '포': 4, '파이브': 5, '식스': 6, '세븐': 7, '에잇': 8,
@@ -46,7 +49,7 @@ UNIT_ALIASES = {'퍼센트': '%', '프로': '%', 'percent': '%', 'percentage': '
                 'seconds': '초', 'second': '초', 'sec': '초', 'minutes': '분', 'minute': '분',
                 'hours': '시간', 'hour': '시간', 'days': '일', 'day': '일',
                 'months': '개월', 'month': '개월', 'won': '원', 'people': '명'}
-UNITS = tuple(sorted((*UNIT_ALIASES, '%', '개월', '시간', '명', '건', '분', '초', '일', '주', '월', '년',
+UNITS = tuple(sorted((*UNIT_ALIASES, '%p', '%', 'bp', '만원', '억원', '천원', '조원', '개월', '시간', '명', '건', '분', '초', '일', '주', '월', '년',
                       '세', '원', '만', '억', '조', '천', '백', '개', '회', '배', '차', '시', '점', '위',
                       '쪽', '호', '층', '대', '장', '가지', '번', 'kg', 'km', 'ms', 'MB', 'GB'), key=len, reverse=True))
 UNIT_PATTERN = '|'.join(map(re.escape, UNITS))
@@ -154,7 +157,7 @@ def digit_quantities(text):
     """Figures written with digits: what an engine's summary uses. Hangul numerals in
     model prose are not parsed — "조사 대상" would read as 조+사 대."""
     values = set()
-    for match in NUMBER.finditer(CITATION.sub('', text)):
+    for match in NUMBER.finditer(spoken_forms(CITATION.sub('', text))):
         value = format(Decimal(match['value'].replace(',', '')).normalize(), 'f')
         unit = (match['unit'] or '').lower()
         values.add((value, UNIT_ALIASES.get(unit, unit)))
@@ -163,12 +166,8 @@ def digit_quantities(text):
 
 def quantities(text):
     text = CITATION.sub('', text)
-    values = set()
-    for match in NUMBER.finditer(text):
-        value = format(Decimal(match['value'].replace(',', '')).normalize(), 'f')
-        unit = (match['unit'] or '').lower()
-        values.add((value, UNIT_ALIASES.get(unit, unit)))
-    for match in KO_NUMBER.finditer(text):
+    values = digit_quantities(text)
+    for match in KO_NUMBER.finditer(spoken_forms(text)):
         # Single-syllable numerals glued to units are ambiguous ordinary words
         # (구분, 일시, 공조). Require a separator instead of guessing their meaning.
         if match['value'] == '이' or (len(match['value']) == 1 and
@@ -221,8 +220,8 @@ def unsupported_quantities(claim, evidence):
         if (value, unit) in have:
             continue
         # A unitless figure (a range start "10~15분", "스프린트 4") needs only the number;
-        # a number spoken without a unit supports it with any unit. 38명 ≠ 38%.
-        if (unit == '' and value in numbers) or (value, '') in have:
+        # never infer a rate or a currency multiplier from a bare number.
+        if (unit == '' and value in numbers) or ((value, '') in have and unit not in ('%', '%p', 'bp', '만원', '억원', '천원', '조원')):
             continue
         missing.add((value, unit))
     return missing
@@ -233,20 +232,30 @@ def _grams(text):
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
-def _owner_supported(owner, evidence, cited, turns, texts, meta):
+def _owner_lines(owner, cited, turns, texts, meta):
+    """Return the actual assignment evidence, not every line on the same topic."""
     if owner.lower() in UNASSIGNED:
-        return True
-    # A whole name/label, not a substring of another person's name.
-    if re.search(r'(?<![\w])' + re.escape(owner)
-                 + r'(?:님|씨)?(?:은|는|이|가|에게|께서|을|를)?(?=$|[\s.,:;!?])', evidence):
-        return True
+        return cited
+    supported = []
+    mention = re.compile(r'(?<![\w])' + re.escape(owner)
+                         + r'(?:\s*(?:님|씨))?(?:은|는|이|가|에게|께서|을|를)?(?=$|[\s.,:;!?])')
     for index in cited:
+        if turns[index].get('speaker_uncertain'):
+            continue
         label = turns[index]['speaker']
         speaker = meta.get('speakers', {}).get(label, {})
-        if owner == label or (owner == speaker.get('name') and speaker.get('name_id')):
-            if VOLUNTEER.search(texts[index]) or ASSENT.search(texts[index]):
-                return True
-    return False
+        own = owner == label or (owner == speaker.get('name') and speaker.get('name_id'))
+        for statement in re.split(r'(?<=[.!?。？])\s+', CONTRAST.split(texts[index])[-1]):
+            if question(statement) or NEGATIVE.search(statement):
+                continue
+            explicit = mention.search(statement)
+            if explicit and ASSIGNMENT.search(statement[explicit.end():]):
+                supported.append(index)
+                break
+            if own and not speaker.get('split_suspect') and (VOLUNTEER.search(statement) or ASSENT.search(statement)):
+                supported.append(index)
+                break
+    return supported
 
 
 def _deadline(deadline, evidence, recorded, language):
@@ -268,15 +277,17 @@ def _deadline(deadline, evidence, recorded, language):
     wanted = resolve_date(requested.group(), recorded)
     for candidate in DATE_EXPR.finditer(evidence):
         # Mentioning a past date or weekday is not itself a deadline.
-        nearby = evidence[max(0, candidate.start() - 32):candidate.end() + 32]
+        line_start = evidence.rfind('\n', 0, candidate.start()) + 1
+        line_end = evidence.find('\n', candidate.end())
+        statement = evidence[line_start:line_end if line_end >= 0 else len(evidence)]
+        if question(statement) or NEGATIVE.search(statement):
+            continue
         if PAST.search(evidence[candidate.start():candidate.end() + 8]):
             continue
         found = resolve_date(candidate.group(), recorded)
         if (wanted is not None and wanted == found or
                 wanted is None and requested.group().lower() == candidate.group().lower()):
-            line_start = evidence.rfind('\n', 0, candidate.start()) + 1
-            line_end = evidence.find('\n', candidate.end())
-            tentative = bool(TENTATIVE.search(evidence[line_start:line_end if line_end >= 0 else len(evidence)]))
+            tentative = bool(TENTATIVE.search(statement) or OPEN.search(statement))
             label = ('tentative' if tentative else 'confirmed') if language == 'en' else ('잠정' if tentative else '확정')
             when = found.isoformat() if found else candidate.group()
             return f"{when}{' ' + rest if rest else ''} · {label}", True
@@ -286,37 +297,90 @@ def _deadline(deadline, evidence, recorded, language):
 def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
     """Return marked text and stable review codes. Do not change the transcript."""
     reasons, output = [], []
+    decision = tasks = False
+    disputed = []
+    review = 'Review needed' if language == 'en' else '확인 필요'
+    review_heading = '## ' + review
+    pending_heading = None
+    # A following correction can invalidate a citation, never supply new facts for it.
+    revised = {i - 1 for i in range(1, len(texts)) if REVISION.match(texts[i].strip())
+               and turns[i].get('start', 0) - turns[i - 1].get('end', 0) <= 10}
     def flag(code):
         if code not in reasons:
             reasons.append(code)
     for original in summary.splitlines():
         line = original
+        if line.endswith((':', '：')) and line[:-1].casefold() in (
+                '할 일', '합의·할 일', 'tasks', '결정 사항', 'decisions', '미해결', 'open issues', '확인 필요', 'review needed'):
+            line = '## ' + line[:-1]
+        if line.startswith('## '):
+            section = line[3:].strip().casefold()
+            decision = section in ('결정', '결정 사항', '결정사항', '합의', 'decisions')
+            tasks = section in ('할 일', '합의·할 일', 'tasks')
+            if tasks or line == review_heading:
+                pending_heading = line
+                continue
+            pending_heading = None
         if not line.strip() or line.lstrip().startswith('#'):
-            output.append(line)
+            if pending_heading is None:
+                output.append(line)
             continue
         identifiers = [int(ident[1:]) - 1 for cite in CITATION.findall(line) for ident in re.findall(r't\d+', cite)]
         cited = sorted({i for i in identifiers if 0 <= i < len(texts)})
-        evidence = '\n'.join(texts[i] for i in cited)
+        current = [i for i in cited if i not in revised]
+        evidence = '\n'.join(CONTRAST.split(texts[i])[-1] for i in current)
         claim = CITATION.sub('', line)
-        fields = TASK_FIELDS.search(line) if TASK.match(line) else None
-        if TASK.match(line):
+        task = bool(TASK.match(line))
+        fields = TASK_FIELDS.search(line) if task else None
+        unverified = tasks and not task
+        if task:
             if fields:
                 owner, due = fields[1].strip(), fields[2].strip()
-                if not _owner_supported(owner, evidence, cited, turns, texts, meta):
+                owner_lines = _owner_lines(owner, current, turns, texts, meta)
+                if not owner_lines and owner.lower() not in UNASSIGNED:
                     # Keep the engine's guess visible but marked, like a deadline.
                     owner = f"{owner} · {UNVERIFIED['en' if language == 'en' else 'ko']}"
                     flag('unsupported_owner')
-                due, supported = _deadline(due, evidence, recorded, language)
+                    unverified = True
+                # Another speaker's separate commitment cannot lend its deadline.
+                due_lines = [i for i in current if not owner_lines or i in owner_lines or
+                             not (VOLUNTEER.search(texts[i]) or ASSIGNMENT.search(texts[i]))]
+                due_source = '\n'.join(CONTRAST.split(texts[i])[-1] for i in due_lines)
+                due, supported = _deadline(due, due_source, recorded, language)
                 if not supported:
                     flag('unsupported_deadline')
+                    unverified = True
                 line = line[:fields.start()] + f'({owner} / {due})' + line[fields.end():]
                 claim = CITATION.sub('', original[:fields.start()] + original[fields.end():])
             else:
                 # Missing/malformed fields must never look like a verified assignment.
+                unverified = True
                 line += ' (owner unassigned / deadline unset)' if language == 'en' else ' (담당 미정 / 기한 미정)'
                 flag('unsupported_owner')
                 flag('unsupported_deadline')
+        dates = ISO_DATE.findall(claim)
+        missing_date = False
+        if dates:
+            known = {resolve_date(m[0], recorded) for m in DATE_EXPR.finditer(evidence)}
+            missing_date = any(not (day := resolve_date(d, recorded)) or day not in known for d in dates)
+        no_assignment = task and not (VOLUNTEER.search(evidence) or ASSIGNMENT.search(evidence))
+        if (not current or len(cited) < len(set(identifiers)) or missing_date or (tasks and not task)
+                or no_assignment or overstates(evidence, claim, decision=decision or task)):
+            if not unverified or not task:
+                line += ' · Check source' if language == 'en' else ' · 근거 확인'
+            flag('claim_review')
+            unverified = True
+        if any(turns[i].get('speaker_uncertain') for i in current):
+            line += ' · Check speaker' if language == 'en' else ' · 화자 확인'
+            flag('speaker_uncertain')
+            if not fields or not owner_lines or all(turns[i].get('speaker_uncertain') for i in owner_lines):
+                unverified = True
+        if any(turns[i].get('audio_check') for i in current):
+            line += ' · Check audio' if language == 'en' else ' · 원음 확인'
+            flag('audio_disagreement')
+            unverified = True
         if unsupported_quantities(claim, evidence):
+            unverified = True
             line += ' ⚠ Check numbers' if language == 'en' else ' ⚠ 숫자 확인'
             flag('unsupported_number')
         grams = _grams(re.sub(r'^\s*[-*\d.]+\s*(?:\[[ xX]\])?', '', claim))
@@ -324,5 +388,22 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
         # quality score. No neighbouring turns: those were not actually cited.
         if len(grams) >= 3 and (not evidence or len(grams & _grams(evidence)) / len(grams) < .15):
             flag('weak_citation')
-        output.append(line)
+            unverified = True
+        # Preserve the claim and links without creating an actionable checkbox
+        # in the vault, exports or read-only agent view.
+        if (task or tasks) and unverified:
+            disputed.append(TASK.sub('- ', line))
+        else:
+            if pending_heading:
+                output.append(pending_heading)
+                pending_heading = None
+            output.append(line)
+    if disputed:
+        if meta.get('type') == 'memo':
+            output[1:1] = [f'- {review}: ' + item.removeprefix('- ') for item in disputed]
+        elif review_heading in output:
+            pos = output.index(review_heading) + 1
+            output[pos:pos] = disputed
+        else:
+            output.extend(['', review_heading, *disputed])
     return '\n'.join(output), reasons

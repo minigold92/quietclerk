@@ -62,6 +62,11 @@ def _params(name, ctx):
             params['cohere'] = {'language': params['language'], 'transcript_mode': 'verbatim',
                                 'word_timestamps': False, 'rows': 'segment', 'retry_chunk_sec': COHERE_SUBCHUNK_SEC,
                                 'rule_version': COHERE_SECOND_PASS_RULE_VERSION}
+        if name == 'second_pass' and ctx.settings.get('second_pass.focused'):
+            from ..meeting_review import select_checks
+            from ..transcript import turns
+            rows = turns(ctx.load('transcribe'), ctx.load('diarize'))
+            params['focus_spans'] = [[i, rows[i]['start'], rows[i]['end']] for i in select_checks(rows, 12)]
     return params
 
 
@@ -74,11 +79,14 @@ def _model(name):
                 {'start': 0.0, 'end': ctx.job['duration_sec'], 'speaker': 'S1'}],
                 'speaker_review': []})
             return 'not_run'
-        if name == 'second_pass' and params.get('backend') == 'off':
+        if name == 'second_pass' and (params.get('backend') == 'off' or params.get('focus_spans') == []):
             artifacts.write_json(out, {'words': [], 'dropped': [], 'status': 'not_run'})
             return 'not_run'
         snapshot = ctx.work / 'run-settings.json'
-        snapshot.write_text(json.dumps({**job_settings(ctx), 'model_ids': params['models']}), encoding='utf-8')
+        settings = {**job_settings(ctx), 'model_ids': params['models']}
+        if 'focus_spans' in params:
+            settings['focus_spans'] = params['focus_spans']
+        snapshot.write_text(json.dumps(settings), encoding='utf-8')
         command = [sys.executable, '-m', 'quietclerk.worker', '--run-settings', str(snapshot),
                    '--stage', name, '--in', str(ctx.paths['convert'])]
         if name == 'detect_language':
