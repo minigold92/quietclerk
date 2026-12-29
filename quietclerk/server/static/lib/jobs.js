@@ -17,6 +17,18 @@ export function stageLabel(key) {
   return row ? L(row[1], row[2]) : String(key || '');
 }
 
+// The same rule as render.py needs_review: only problems worth opening this meeting for, not every mark in it.
+const URGENT = new Set(['priority_review', 'audio_disagreement', 'language_uncertain', 'speaker_overrides_dropped', 'transcript_edits_dropped']);
+
+export function needsReview(job) {
+  try {
+    const list = JSON.parse(job.review_reasons || '[]');
+    return Array.isArray(list) && list.some((r) => typeof r === 'string' && (URGENT.has(r) || r.startsWith('unknown_citation:') || r.includes('failed')));
+  } catch (_) {
+    return false;
+  }
+}
+
 export const PROVIDER_NAME = {codex: 'Codex CLI', claude: 'Claude Code', ollama: 'Ollama', gemini: 'Gemini CLI', omp: 'omp'};
 export const LOGIN_COMMAND = {codex: 'codex login', claude: 'claude'};
 export const providerLabel = (name) => PROVIDER_NAME[name] || name;

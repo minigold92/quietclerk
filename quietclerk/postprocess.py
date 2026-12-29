@@ -3,10 +3,9 @@ import json
 import re
 
 from . import config, providers as llm
-from .fidelity import changed_facts
 from .transcript import stamp, window_text
 
-CORRECT_PROMPT_VERSION = 4
+CORRECT_PROMPT_VERSION = 5   # also bumped when the check on the corrected text changes
 CLASSIFY_PROMPT_VERSION = 5
 SUMMARY_PROMPT_VERSION = 6
 SUMMARY_TEMPLATE_VERSION = 4
@@ -78,7 +77,8 @@ def line_id(i):
     return f't{i + 1}'
 
 
-def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='ko'):
+def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='ko', terms=()):
+    from .notes.quality import changed_facts
     chunk = turns[lo:hi]
     lines = [{'id': lo + i, 'speaker': t['speaker'], 'start': stamp(t['start']), 'text': t['text']}
              for i, t in enumerate(chunk)]
@@ -106,21 +106,21 @@ def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='
     except llm.LLMError as exc:
         if hi - lo >= 2 * min_size:
             mid = (lo + hi) // 2
-            _correct_span(turns, alt_words, lo, mid, texts, notes, min_size, language)
-            _correct_span(turns, alt_words, mid, hi, texts, notes, min_size, language)
+            _correct_span(turns, alt_words, lo, mid, texts, notes, min_size, language, terms)
+            _correct_span(turns, alt_words, mid, hi, texts, notes, min_size, language, terms)
         else:
             notes.append(f'correct {lo}-{hi - 1}: failed ({exc})')
         return
     notes.append(f'correct {lo}-{hi - 1}: {engine}')
     for i in range(lo, hi):
         text = fixed[i].strip()
-        if not text or changed_facts(texts[i], text):
+        if not text or changed_facts(texts[i], text, terms):
             notes.append(f'correction_review:{line_id(i)}')
         else:
             texts[i] = text
 
 
-def correct(turns, alt_words, language='ko', parallel=1):
+def correct(turns, alt_words, language='ko', parallel=1, terms=()):
     """Correct the turns in chunks of CORRECT_CHUNK_TURNS, at most `parallel` chunks at a time.
 
     A chunk is independent of the others: its prompt holds only its own turns and the same stretch of the second
@@ -133,7 +133,7 @@ def correct(turns, alt_words, language='ko', parallel=1):
     def chunk(span):
         lo, hi = span
         texts, notes = list(original), []
-        _correct_span(turns, alt_words, lo, hi, texts, notes, language=language)
+        _correct_span(turns, alt_words, lo, hi, texts, notes, language=language, terms=terms)
         return texts[lo:hi], notes
 
     texts, notes = list(original), []

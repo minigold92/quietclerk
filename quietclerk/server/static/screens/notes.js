@@ -7,19 +7,10 @@ import {h, replace} from '../lib/dom.js';
 import {L, onLang} from '../lib/i18n.js';
 import {subscribe} from '../lib/live.js';
 import {btn, chip, code, banner, empty} from '../lib/ui.js';
-import {loadJobs, jobName, fileNote} from '../lib/jobs.js';
+import {loadJobs, jobName, fileNote, needsReview} from '../lib/jobs.js';
 import {dur, shortDate} from '../lib/fmt.js';
 import {setTitle, syncEngineControls} from '../lib/shell.js';
 import {createSearch, registerInlineSearch} from '../lib/search.js';
-
-const reasonsOf = (job) => {
-  try {
-    const list = JSON.parse(job.review_reasons || '[]');
-    return Array.isArray(list) ? list : [];
-  } catch (_) {
-    return [];
-  }
-};
 
 // Safari allows only so many address changes per minute, so the box calls this once its text settles, not per keystroke.
 function remember(query) {
@@ -51,7 +42,7 @@ export async function mount({content}) {
   function visible() {
     return state.jobs
       .filter((job) => job.note_path)
-      .filter((job) => !state.onlyReview || reasonsOf(job).length)
+      .filter((job) => !state.onlyReview || needsReview(job))
       .sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)));
   }
 
@@ -69,14 +60,13 @@ export async function mount({content}) {
     replace(listHost, h('section', {class: 'list', 'aria-labelledby': 'nl-h'},
       h('div', {class: 'list-head counted'}, h('h2', {id: 'nl-h'}, L('엔진이 쓴 회의록', 'Minutes written by the engine')), h('span', {class: 'count'}, L(`${rows.length}개`, String(rows.length)))),
       rows.length ? rows.map((job) => {
-        const reasons = reasonsOf(job);
         const file = fileNote(job);
         return h('div', {class: 'item'},
           h('div', null, h('a', {class: 't', href: `/notes/${encodeURIComponent(job.job_id)}`}, jobName(job)),
             h('div', {class: 'meta'}, h('span', null, shortDate(job.recorded_at)), job.duration_sec ? h('span', null, dur(job.duration_sec)) : null,
               file ? h('span', {class: 'file mono'}, file) : null,
               job.status !== 'done' ? h('span', null, L('다시 만드는 중', 'Being redone')) : null)),
-          h('div', {class: 'side-r'}, reasons.length ? chip('warn', '!', L(`확인 필요 ${reasons.length}`, `${reasons.length} to check`)) : null));
+          h('div', {class: 'side-r'}, needsReview(job) ? chip('warn', '!', L('확인 필요', 'Needs review')) : null));
       }) : h('div', {class: 'item full'}, h('p', {class: 'small muted'}, L('조건에 맞는 회의록이 없어요.', 'No minutes match.')))));
     syncEngineControls(listHost);
   }

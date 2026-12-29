@@ -1094,6 +1094,8 @@ def test_classes_the_word_list_and_review_chips_add_are_styled():
 # The review codes the engine writes, in words. The meaning must match what render.py writes into the note ("Review needed"):
 # the words in SAME_MEANING are used by both sentences, so a change on either side shows up here.
 REASON_WORDS = {
+    'priority_review': ('결정 사항이나 핵심 숫자가 대화록과 맞지 않아요. 먼저 확인해 주세요',
+                        'Check the decisions and key figures first: some do not match the transcript'),
     'correction_review': ('뜻이 달라질 수 있어 교정하지 않은 줄이 있어요. 원음을 확인해 주세요', 'Some edits could change the meaning. Check the original audio'),
     'claim_review': ('정정이나 조건을 놓쳤을 수 있어요. ‘근거 확인’ 표시를 확인해 주세요', 'Check the source for missing evidence, corrections or conditions'),
     'speaker_uncertain': ('말이 겹치거나 시각이 불분명한 줄의 화자를 확인해 주세요', 'Check the speaker where voices overlap or timing is unclear'),
@@ -1103,7 +1105,7 @@ REASON_WORDS = {
                           'Some audio was transcribed with just one candidate because comparison was unavailable. Check the recording'),
     'speaker_review': ('화자 구분을 확인해 주세요 (아주 짧은 화자를 합쳤거나, 화자 수가 상한에 닿았거나, 확신이 낮아요)',
                        'Check the speaker labels (tiny speakers were merged, the speaker cap was reached or confidence was low)'),
-    'unsupported_owner': ('할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check source’'),
+    'unsupported_owner': ('할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘담당 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check owner’'),
     'unsupported_deadline': ('할 일 기한이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task deadline is not backed by the lines it cites; it is marked ‘check source’'),
     'unsupported_number': ('숫자나 단위가 인용한 대화록과 달라요. ‘숫자 확인’ 표시를 확인해 주세요',
                            'Some numbers or units differ from the lines they cite. Check the ‘Check numbers’ marks'),
@@ -1113,13 +1115,14 @@ REASON_WORDS = {
     'summary_review': ('요약에 확인 필요 항목이 있어요', 'The summary has items to check'),
 }
 SAME_MEANING = {
+    'priority_review': (['결정 사항', '핵심 숫자'], ['decisions', 'key figures']),
     'correction_review': (['교정', '원음'], ['edits', 'meaning']),
     'claim_review': (['정정', '조건'], ['corrections', 'conditions']),
     'speaker_uncertain': (['겹치', '화자'], ['speaker', 'overlap']),
     'asr_dropped': (['환각·반복'], ['hallucination', 'repetition']),
     'asr_beam_fallback': (['한 후보', '원음'], ['one candidate', 'recording']),
     'speaker_review': (['화자', '상한'], ['speaker', 'cap', 'confidence']),
-    'unsupported_owner': (['담당', '근거 확인'], ['owner', 'check source']),
+    'unsupported_owner': (['담당', '담당 확인'], ['owner', 'check owner']),
     'unsupported_deadline': (['기한', '근거 확인'], ['deadline', 'check source']),
     'unsupported_number': (['숫자', '단위', '인용한 대화록'], ['numbers or units', 'cite']),
     'weak_citation': (['인용한 대화록', '근거'], ['cite', 'evidence']),

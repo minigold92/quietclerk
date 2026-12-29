@@ -75,6 +75,7 @@ const modelNames = (rows) => {
 // (and the marks quality.py puts in the text: ‘check source’ / ‘근거 확인’, ‘Check numbers’ / ‘숫자 확인’). The last two codes
 // (contract §10.8 A/B, "Redo from scratch" dropping your names, merges or edited lines) have no line in the note, only this one.
 const REASONS = {
+  priority_review: ['결정 사항이나 핵심 숫자가 대화록과 맞지 않아요. 먼저 확인해 주세요', 'Check the decisions and key figures first: some do not match the transcript'],
   audio_disagreement: ['두 받아쓰기가 다르거나 일부가 빠졌어요. 표시된 시각의 원음을 확인해 주세요', 'Two transcriptions disagree or one is incomplete. Check the audio at the marked times'],
   correction_review: ['뜻이 달라질 수 있어 교정하지 않은 줄이 있어요. 원음을 확인해 주세요', 'Some edits could change the meaning. Check the original audio'],
   claim_review: ['정정이나 조건을 놓쳤을 수 있어요. ‘근거 확인’ 표시를 확인해 주세요', 'Check the source for missing evidence, corrections or conditions'],
@@ -85,7 +86,7 @@ const REASONS = {
   asr_dropped: ['받아쓰기에서 환각·반복이 의심되는 구간을 뺐어요. 원음을 확인해 주세요', 'Transcription left out parts that looked like hallucination or repetition. Check the recording'],
   asr_beam_fallback: ['여러 후보를 비교할 수 없어 한 후보로 받아쓴 구간이 있어요. 원음을 확인해 주세요', 'Some audio was transcribed with just one candidate because comparison was unavailable. Check the recording'],
   speaker_review: ['화자 구분을 확인해 주세요 (아주 짧은 화자를 합쳤거나, 화자 수가 상한에 닿았거나, 확신이 낮아요)', 'Check the speaker labels (tiny speakers were merged, the speaker cap was reached or confidence was low)'],
-  unsupported_owner: ['할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check source’'],
+  unsupported_owner: ['할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘담당 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check owner’'],
   unsupported_deadline: ['할 일 기한이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task deadline is not backed by the lines it cites; it is marked ‘check source’'],
   unsupported_number: ['숫자나 단위가 인용한 대화록과 달라요. ‘숫자 확인’ 표시를 확인해 주세요', 'Some numbers or units differ from the lines they cite. Check the ‘Check numbers’ marks'],
   weak_citation: ['일부 문장이 인용한 대화록과 겹치는 낱말이 적어요. 근거를 확인해 주세요', 'Some sentences share few words with the lines they cite. Check the evidence'],

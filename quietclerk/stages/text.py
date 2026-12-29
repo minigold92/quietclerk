@@ -58,7 +58,8 @@ def _correct(ctx, out):
     with _legacy_llm(ctx):
         texts, notes = postprocess.correct(
             turns, _artifact_rows(alt) if spans is None else [], processing_language(ctx),
-            parallel=ctx.settings.get('providers.parallel', config.DEFAULTS['providers.parallel']))
+            parallel=ctx.settings.get('providers.parallel', config.DEFAULTS['providers.parallel']),
+            terms=ctx.settings.get('vocabulary.terms', []))
     result = {'texts': texts, 'notes': notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])}
     if spans is not None:
         from ..meeting_review import disagreement

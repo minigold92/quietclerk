@@ -5,8 +5,8 @@ from datetime import datetime
 import pytest
 
 from quietclerk import postprocess, render
-from quietclerk.fidelity import changed_facts, figures, question
-from quietclerk.notes.quality import verify_summary
+from quietclerk.fidelity import figures, overstates, question
+from quietclerk.notes.quality import changed_facts, verify_summary
 from quietclerk.transcript import turns
 
 
@@ -18,6 +18,9 @@ from quietclerk.transcript import turns
     ('0.4%p 인하', '0.4% 인하'), ('2억 원', '2만 원'),
     ('Can we ship Friday?', 'We can ship Friday.'),
     ('We cannot approve it yet.', 'We can approve it.'),
+    ('금리 인상을 검토합니다', '금리 인하를 검토합니다'), ('H200 서버', 'H300 서버'), ('십월에 엽니다', '12월에 엽니다'),
+    ('오십삼 퍼센트', '5.3 퍼센트'), ('서버 두 대, 화면 세 개', '서버 세 대, 화면 두 개'), ('이건 다음에 봅니다', '2건 다음에 봅니다'),
+    ('안 시블로 배포합니다', '앤서블로 배포합니다'),
 ])
 def test_correction_preserves_only_the_disputed_line(monkeypatch, original, guess):
     def correction(prompt, validate, **kwargs):
@@ -31,6 +34,49 @@ def test_correction_preserves_only_the_disputed_line(monkeypatch, original, gues
     props, body, _ = render.components(job, now, rows, texts, {'type_confidence': 'high'}, '', notes, {}, now)
     assert props['review_reasons'] == ['correction_review']
     assert '00:00] S1 · 원음 확인' in body and '00:01] S1 · 원음 확인' not in body
+
+
+@pytest.mark.parametrize('heard,written', [
+    ('오시피 클러스터를 봅니다', 'OCP 클러스터를 봅니다'), ('에이치 이백 장비', 'H200 장비'), ('지피티 포 모델', 'GPT 4 모델'),
+    ('일월에 엽니다', '1월에 엽니다'), ('이주 뒤에 봅니다', '2주 뒤에 봅니다'), ('유월 말', '6월 말'), ('팔로 바꿉니다', '8로 바꿉니다'),
+    ('이건 게이트 웨이입니다', '이거는 게이트웨이입니다'), ('두 개발자가 봅니다', '두 개발자가 봅니다.'), ('네 시작하겠습니다', '네, 시작하겠습니다'),
+    ('열두 명 참석', '12명 참석'), ('삼백 개', '300개'), ('일 분기 실적', '1분기 실적'), ('안나와요 화면이', '안 나와요 화면이'),
+    ('아니까 넘어갑니다', '그러니까 넘어갑니다'),
+])
+def test_spelling_the_same_thing_is_not_a_changed_fact(heard, written):
+    assert not changed_facts(heard, written)
+
+
+def test_word_list_terms_are_written_but_do_not_hide_other_changes():
+    assert not changed_facts('안 시블로 배포합니다', 'Ansible로 배포합니다', ['Ansible'])
+    assert changed_facts('안 시블로 세 대 배포합니다', 'Ansible로 네 대 배포합니다', ['Ansible'])
+    assert changed_facts('앤 시블로 배포합니다', 'Ansible로 배포하지 않습니다', ['Ansible'])
+    assert changed_facts('3 건', 'OCP', ['OCP'])
+
+
+@pytest.mark.parametrize('source,claim,wrong', [
+    ('진행하지 않습니다', '진행한다', True), ('배포는 아직 안 됩니다', '배포 완료', True), ('예산은 승인할 수 없습니다', '예산 승인', True),
+    ('전면 도입은 보류입니다', '전면 도입한다', True), ('We cannot approve the budget.', 'Budget approved', True),
+    ('진행하지 않습니다', '진행하지 않는다', False), ('문제 없이 배포했습니다', '배포를 마쳤다', False),
+    ('이전할 수밖에 없습니다', '서버를 이전한다', False), ('메일 아니면 전화로 공유합니다', '메일로 공유한다', False),
+    ('시간이 없어서 배포부터 합니다', '배포를 먼저 한다', False),
+])
+def test_only_a_denied_word_repeated_as_fact_is_an_overstatement(source, claim, wrong):
+    assert overstates(source, claim) is wrong
+
+
+def test_needs_review_is_kept_for_decisions_and_key_figures():
+    def needs(summary, *speech):
+        text, reasons = check(summary, *speech)
+        return render.needs_review(reasons), text, reasons
+    noted, text, reasons = needs('## 핵심 요약\n- 배포를 마쳤다 [t1]\n## 확인 필요\n- 예산이 200인지 300인지 불분명 [t1]', '배포를 마쳤습니다.')
+    assert not noted and not reasons and text.endswith('불분명 [t1]')   # the engine's own doubts are not marked again
+    assert needs('## 핵심 요약\n- 예산은 300만원 [t1]', '예산은 이백만 원입니다.')[0]
+    assert needs('## 결정 사항\n- 전면 도입한다 [t1]', '전면 도입은 보류입니다.')[0]
+    noted, _, reasons = needs('## 안건별 논의\n- 예산은 300만원 [t1]', '예산은 이백만 원입니다.')
+    assert not noted and 'unsupported_number' in reasons   # still marked on its line
+    assert not needs('## 핵심 요약\n- 12월에 배포 [t1]', '다음 달에 배포합니다.')[0]
+    assert render.needs_review(['correct 0-9: failed (x)']) and render.needs_review(['unknown_citation:t9'])
 
 
 def test_rate_value_unit_and_spoken_decimal():

@@ -4,11 +4,13 @@ Cited lines are the only evidence for task fields and quantities. Calendar dates
 are resolved from the recording date (Monday-start weeks), not the processing
 clock. Lexical overlap is a conservative warning, not an entailment proof.
 """
+import difflib
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from ..fidelity import CONTRAST, NEGATIVE, OPEN, REVISION, overstates, question, spoken_forms
+from ..fidelity import CONTRAST, DATE, DECIDED, NEGATIVE, OPEN, REVISION, overstates, question, spoken_forms
 from ..postprocess import CITATION
 
 TASK = re.compile(r'^\s*[-*] \[[ xX]\]\s+')
@@ -34,7 +36,13 @@ VOLUNTEER = re.compile(r'제가|내가|저희가|겠습니다|겠어요|겠고|[
 ASSENT = re.compile(r'^\s*(?:네|예|넵|알겠습니다|알겠어요|좋아요|좋습니다|그럴게요|ok|okay|sure|yes)\b', re.I)
 ASSIGNMENT = re.compile(r'담당|맡|주세요|주십시오|부탁|하기로|진행합니다|작성합니다|'
                         r'\b(?:please|assigned|will|responsible|agreed)\b', re.I)
+# Work was asked for or planned ("보내 주시면", "정리해야 됩니다", "공유할 예정"). Enough for a checkbox, never for an owner.
+REQUESTED = re.compile(r'주시[면고길겠]|주셔야|줘야|해\s*줘|달라고|[가-힣]야\s*(?:하|합|할|해|되|된|될|됩|돼|겠)|하시죠|[하합봅]시다|하자|하죠|세요|십시오|'
+                       r'할\s*(?:거[고예야니]|겁니다|건데|예정|계획)|\b(?:need to|have to|should|let[’\']s|going to|plan to)\b', re.I)
+REFUSAL = re.compile(r'(?:맡|하|되|진행|담당|작성)[가-힣]{0,2}지(?:는|도)?\s*(?:않|못)|(?<![가-힣])(?:안|못)\s*(?:맡|하|할|해|합)|'
+                     r"\b(?:will not|won['’]t|can['’]t|cannot)\b", re.I)
 UNVERIFIED = {'ko': '근거 확인', 'en': 'check source'}
+OWNER_UNVERIFIED = {'ko': '담당 확인', 'en': 'check owner'}
 # Spoken-English numerals in Korean ASR ("스프린트 포") and clock times said as "네 시 반".
 TRANSLITERATED = {'원': 1, '투': 2, '쓰리': 3, '스리': 3, '포': 4, '파이브': 5, '식스': 6, '세븐': 7, '에잇': 8,
                   '나인': 9, '텐': 10}
@@ -227,6 +235,123 @@ def unsupported_quantities(claim, evidence):
     return missing
 
 
+# A unit ends at a word boundary or before a particle: "오 분에", not "두 개발자" or "네 시작".
+_UNIT_END = re.compile(r'$|[^가-힣]|에|까지|부터|은|는|이|가|을|를|도|만|의|로|으로|와|과|랑|씩|정도|쯤|가량|간|미만|초과|동안|'
+                       r'전|후|뒤|안|짜리|째|치|당|반|밖|보다|마다|인|입|였|예|면|고|나|든|요|하고|넘')
+# Digits inside a product name (H200, GPT-6) are its spelling, not a quantity.
+_NAME = re.compile(r'(?<![A-Za-z0-9])[A-Za-z]+-?\d+(?:\.\d+)*[A-Za-z]*')
+_SINO_RUN = re.compile(r'[영공일이삼사오육칠팔구십백천만억]{2,}')
+# One glued syllable is a numeral only with these units ("삼월", "오프로"); "오시피" and "이건" are words.
+_GLUED_UNITS = {'월', '%', '개월', '시간'}
+_NATIVE_UNITS = {'개', '명', '시', '시간', '건', '가지', '개월', '주'}
+_THIS = {'건', '번', '분', '일', '점', '쪽', '장', '대', '시', '개', '명', '위', '회'}   # 이 건, 이번: "this", not 2
+_EXACT_UNITS = {'%', '%p', 'bp', '만원', '억원', '천원', '조원'}
+OPPOSITES = (('인상', '인하'), ('증가', '감소'), ('상승', '하락'), ('상향', '하향'), ('확대', '축소'), ('찬성', '반대'),
+             ('포함', '제외'), ('최대', '최소'), ('이상', '이하'), ('이전', '이후'), ('수입', '지출'), ('매수', '매도'),
+             ('increase', 'decrease'), ('include', 'exclude'), ('before', 'after'), ('minimum', 'maximum'))
+
+
+def _stated(text):
+    """(quantities certainly said, in order; every other possible reading; digits inside product names)."""
+    names = [re.search(r'\d[\d.]*', m[0])[0] for m in _NAME.finditer(text)]
+    text = spoken_forms(_NAME.sub(' ', text))
+    sure, maybe = [], evidence_quantities(text)
+    for match in NUMBER.finditer(text):
+        unit = (match['unit'] or '').lower()
+        if unit and re.search('[가-힣]', unit) and not _UNIT_END.match(text, match.end()):
+            unit = ''
+        sure.append((match.start(), format(Decimal(match['value'].replace(',', '')).normalize(), 'f'), UNIT_ALIASES.get(unit, unit)))
+    for match in KO_NUMBER.finditer(text):
+        word, number = match['value'], _sino_number(match['value'])
+        if number is None:
+            continue
+        unit = UNIT_ALIASES.get(match['unit'].lower(), match['unit'].lower())
+        value = format(Decimal(number).normalize(), 'f')
+        if word != '이' or unit not in _THIS:
+            maybe.add((value, unit))
+        glued = match.end('value') == match.start('unit')
+        if word in NATIVE and len(word) == 1:
+            certain = unit in _NATIVE_UNITS or not glued and word != '한'   # 한 번, 한 분 are idioms
+        elif len(word) == 1:
+            certain = word != '이' and (not glued or unit in _GLUED_UNITS)
+        else:   # 조사, 공사, 이사 are words: digits alone need a scale
+            certain = bool(set(word) - set('영공일이삼사오육칠팔구조'))
+        if certain and _UNIT_END.match(text, match.end()):
+            sure.append((match.start(), value, unit))
+    for match in _SINO_RUN.finditer(text):
+        run = match[0]
+        maybe.add((str(_sino_number(run)) if re.search('[십백천만억]', run) else
+                   str(int(''.join(str(SINO[c]) for c in run))), ''))
+    maybe.update((str(SINO[m[0]]), '') for m in re.finditer(r'(?<![가-힣])[일삼사오육칠팔구](?=(?:으?로|에|은|을|과|까지|부터|번)(?![가-힣]))', text))
+    maybe.update((value, '월') for word, value in (('유월', '6'), ('시월', '10')) if word in text)
+    if re.search(r'(?<![가-힣])네(?![가-힣])', text):
+        maybe.add(('4', ''))   # "네, 시간" / "네 시간"
+    maybe.update((format(Decimal(n.rstrip('.')).normalize(), 'f'), '') for n in names if n.count('.') < 2)
+    return [(value, unit) for _, value, unit in sorted(sure)], maybe, names
+
+
+def _same_quantities(before, after):
+    """Whether both lines state the same amounts, however they are written ("일월" and "1월", "에이치 이백" and "H200")."""
+    first, maybe_first, names_first = _stated(before)
+    second, maybe_second, names_second = _stated(after)
+
+    def supported(item, readings, stated=()):
+        value, unit = item
+        if item in readings or unit == '' and any(value == v for v, _ in readings):
+            return True
+        # A bare numeral supports any count, unless that numeral belongs to another unit ("세 개" is not "세 대").
+        return (unit not in _EXACT_UNITS and (value, '') in readings
+                and not any(value == v and u not in ('', unit) for v, u in stated))
+
+    a, b = Counter(first), Counter(second)
+    if (any(not supported(x, maybe_first, first) for x in b - a) or
+            any(not supported(x, maybe_second, second) for x in a - b)):
+        return False
+    if a == b and first != second:   # 11일이 아니라 18일 -> 18일이 아니라 11일
+        return False
+    gone, came = Counter(names_first) - Counter(names_second), Counter(names_second) - Counter(names_first)
+    if gone:   # H200 -> H300; a name that was only spelled out before has nothing to contradict
+        return not any(not supported((n, ''), maybe_first) for n in came) and all(supported((n, ''), maybe_second) for n in gone)
+    return True
+
+
+def _respelled(before, after, terms):
+    """`before` in the spelling of `after` where only the spacing changed ("안나와" -> "안 나와") or where the
+    correction only wrote a word-list term ("안 시블" -> Ansible)."""
+    written = [re.compile(r'\s+'.join(map(re.escape, term.split())) + r'[가-힣]{0,3}[.,!?]*', re.I) for term in terms]
+    a, b = before.split(), after.split()
+    result = []
+    for tag, i, j, x, y in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        old, new = ' '.join(a[i:j]), ' '.join(b[x:y])
+        if re.sub(r'[\s.,!]', '', old).casefold() == re.sub(r'[\s.,!]', '', new).casefold():
+            result.append(new)
+        elif (tag == 'replace' and j - i <= 4 and not re.search(r'\d', old) and not DATE.search(old)
+                and any(term.fullmatch(new) for term in written)):
+            result.append(new)
+        elif old:
+            result.append(old)
+    return ' '.join(result)
+
+
+def changed_facts(before, after, terms=()):
+    """Whether a same-language correction changed what was said rather than how it is spelled."""
+    if before == after:
+        return False
+    before = _respelled(before, after, terms)
+
+    def dates(text):
+        return [re.sub(r'\s+', '', m[0].lower()) for m in DATE.finditer(text)]
+
+    def flipped(one, other):
+        return before.count(one) > after.count(one) and after.count(other) > before.count(other)
+
+    return (not _same_quantities(before, after) or dates(before) != dates(after)
+            or question(before) != question(after)
+            or any(flipped(x, y) or flipped(y, x) for x, y in OPPOSITES)
+            or any(bool(pattern.search(before)) != bool(pattern.search(after))
+                   for pattern in (NEGATIVE, OPEN, CONTRAST, DECIDED, REVISION)))
+
+
 def _grams(text):
     text = re.sub(r'[^\w가-힣]', '', text.lower())
     return {text[i:i + 2] for i in range(len(text) - 1)}
@@ -295,9 +420,12 @@ def _deadline(deadline, evidence, recorded, language):
 
 
 def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
-    """Return marked text and stable review codes. Do not change the transcript."""
+    """Return marked text and stable review codes. Do not change the transcript.
+
+    priority_review is the one code about how much a mark matters: a decision without support, or a wrong
+    figure in the key summary or a decision."""
     reasons, output = [], []
-    decision = tasks = False
+    decision = tasks = headline = pending = False
     disputed = []
     review = 'Review needed' if language == 'en' else '확인 필요'
     review_heading = '## ' + review
@@ -317,13 +445,21 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
             section = line[3:].strip().casefold()
             decision = section in ('결정', '결정 사항', '결정사항', '합의', 'decisions')
             tasks = section in ('할 일', '합의·할 일', 'tasks')
-            if tasks or line == review_heading:
+            headline = section in ('핵심 요약', 'key summary')
+            pending = line == review_heading
+            if tasks or pending:
                 pending_heading = line
                 continue
             pending_heading = None
         if not line.strip() or line.lstrip().startswith('#'):
             if pending_heading is None:
                 output.append(line)
+            continue
+        if pending and not TASK.match(line):   # the engine already says it is unsure here
+            if pending_heading:
+                output.append(pending_heading)
+                pending_heading = None
+            output.append(line)
             continue
         identifiers = [int(ident[1:]) - 1 for cite in CITATION.findall(line) for ident in re.findall(r't\d+', cite)]
         cited = sorted({i for i in identifiers if 0 <= i < len(texts)})
@@ -332,14 +468,14 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
         claim = CITATION.sub('', line)
         task = bool(TASK.match(line))
         fields = TASK_FIELDS.search(line) if task else None
-        unverified = tasks and not task
+        unverified = doubtful = tasks and not task   # doubtful: the work itself may never have been given to anyone
         if task:
             if fields:
                 owner, due = fields[1].strip(), fields[2].strip()
                 owner_lines = _owner_lines(owner, current, turns, texts, meta)
                 if not owner_lines and owner.lower() not in UNASSIGNED:
                     # Keep the engine's guess visible but marked, like a deadline.
-                    owner = f"{owner} · {UNVERIFIED['en' if language == 'en' else 'ko']}"
+                    owner = f"{owner} · {OWNER_UNVERIFIED['en' if language == 'en' else 'ko']}"
                     flag('unsupported_owner')
                     unverified = True
                 # Another speaker's separate commitment cannot lend its deadline.
@@ -363,9 +499,12 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
         if dates:
             known = {resolve_date(m[0], recorded) for m in DATE_EXPR.finditer(evidence)}
             missing_date = any(not (day := resolve_date(d, recorded)) or day not in known for d in dates)
-        no_assignment = task and not (VOLUNTEER.search(evidence) or ASSIGNMENT.search(evidence))
-        if (not current or len(cited) < len(set(identifiers)) or missing_date or (tasks and not task)
-                or no_assignment or overstates(evidence, claim, decision=decision or task)):
+        no_assignment = task and not any(
+            (VOLUNTEER.search(said) or ASSIGNMENT.search(said) or REQUESTED.search(said) and not question(said))
+            and not REFUSAL.search(said) for said in re.split(r'(?<=[.!?。？])\s+|\n', evidence))
+        doubtful = (doubtful or not current or len(cited) < len(set(identifiers)) or no_assignment
+                    or overstates(evidence, claim, decision=decision or task))
+        if doubtful or missing_date:
             if not unverified or not task:
                 line += ' · Check source' if language == 'en' else ' · 근거 확인'
             flag('claim_review')
@@ -373,25 +512,28 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
         if any(turns[i].get('speaker_uncertain') for i in current):
             line += ' · Check speaker' if language == 'en' else ' · 화자 확인'
             flag('speaker_uncertain')
-            if not fields or not owner_lines or all(turns[i].get('speaker_uncertain') for i in owner_lines):
-                unverified = True
         if any(turns[i].get('audio_check') for i in current):
             line += ' · Check audio' if language == 'en' else ' · 원음 확인'
             flag('audio_disagreement')
-            unverified = True
-        if unsupported_quantities(claim, evidence):
+            unverified = doubtful = True
+        wrong = unsupported_quantities(claim, evidence)
+        if wrong:
             unverified = True
             line += ' ⚠ Check numbers' if language == 'en' else ' ⚠ 숫자 확인'
             flag('unsupported_number')
+            if headline and any(unit not in ('년', '월', '일') for _, unit in wrong):   # dates are often worked out from "next month"
+                flag('priority_review')
+        if decision and unverified:
+            flag('priority_review')
         grams = _grams(re.sub(r'^\s*[-*\d.]+\s*(?:\[[ xX]\])?', '', claim))
         # Below 15% of character bigrams: unrelated evidence, not a paraphrase
         # quality score. No neighbouring turns: those were not actually cited.
         if len(grams) >= 3 and (not evidence or len(grams & _grams(evidence)) / len(grams) < .15):
             flag('weak_citation')
             unverified = True
-        # Preserve the claim and links without creating an actionable checkbox
-        # in the vault, exports or read-only agent view.
-        if (task or tasks) and unverified:
+        # Work that was given to someone stays in the checklist, with its owner, deadline or figures marked.
+        # A question, a refusal, an uncited line or disputed audio keeps its text and links but gets no checkbox.
+        if (task or tasks) and doubtful:
             disputed.append(TASK.sub('- ', line))
         else:
             if pending_heading:

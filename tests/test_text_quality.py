@@ -65,14 +65,14 @@ def test_task_owner_has_whole_name_evidence(owner, supported):
     output, reasons = verify(f'- [ ] 보고서 작성 ({owner} / 기한 미정) [t1]', '홍길동 님이 보고서를 작성합니다')
     assert ('unsupported_owner' not in reasons) is supported
     if not supported:
-        assert f'({owner} · 근거 확인 / 기한 미정)' in output
+        assert f'({owner} · 담당 확인 / 기한 미정)' in output
 
 
 def test_task_speaker_owner_requires_volunteering():
     good, reasons = verify('- [ ] 보고서 작성 (S1 / 기한 미정) [t1]', '제가 보고서를 작성하겠습니다')
     assert '(S1 /' in good and 'unsupported_owner' not in reasons
     bad, reasons = verify('- [ ] 보고서 작성 (S1 / 기한 미정) [t1]', '보고서가 필요하겠네요')
-    assert '(S1 · 근거 확인 /' in bad and 'unsupported_owner' in reasons
+    assert '(S1 · 담당 확인 /' in bad and 'unsupported_owner' in reasons
 
 
 @pytest.mark.parametrize('deadline,spoken,expected,unsupported', [
@@ -128,7 +128,7 @@ def test_speaker_owner_by_commitment_ending_or_assent():
 def test_english_owner_deadline_and_number_review():
     output, reasons = verify('- [ ] Write report (Alice / next Friday) [t1]',
                              'If possible I will write the report by next Friday.', language='en')
-    assert 'Alice · check source / 2026-11-20 · tentative' in output
+    assert 'Alice · check owner / 2026-11-20 · tentative' in output
     assert 'unsupported_owner' in reasons and 'unsupported_deadline' not in reasons
     output, reasons = verify('- Report cost is 338% [t1]', 'Report cost is 38%', language='en')
     assert '⚠ Check numbers' in output and 'unsupported_number' in reasons
@@ -315,7 +315,7 @@ def test_quality_metadata_becomes_human_review_without_replacement_counts(langua
                                                                'unsupported_number', 'weak_citation'])
     assert {'asr_dropped', 'speaker_review', 'unsupported_owner', 'unsupported_deadline',
             'unsupported_number', 'weak_citation'} <= set(props['review_reasons'])
-    assert props['needs_review']
+    assert not props['needs_review']   # listed for the reader, but no reason to open this meeting first
     assert ('Review needed' if language == 'en' else '확인 필요') in generated
     assert 'replaced' not in generated and '123456' not in generated
 
@@ -348,12 +348,12 @@ def test_speaker_cannot_borrow_another_speakers_volunteer():
     turns = [{'speaker': 'S1', 'text': '자료가 필요합니다'}, {'speaker': 'S2', 'text': '제가 자료를 만들겠습니다'}]
     texts = [turn['text'] for turn in turns]
     output, reasons = verify_summary('- [ ] 자료 만들기 (S1 / 기한 미정) [t1, t2]', turns, texts, META, RECORDED)
-    assert '(S1 · 근거 확인 /' in output and 'unsupported_owner' in reasons
+    assert '(S1 · 담당 확인 /' in output and 'unsupported_owner' in reasons
 
 
 def test_inline_citations_before_task_fields_do_not_shift_replacements():
     output, reasons = verify('- [ ] 보고서 작성 [t1] (김영희 / 내일)', '제가 내일까지 보고서를 작성하겠습니다')
-    assert '[t1] (김영희 · 근거 확인 / 2026-11-11 · 확정)' in output
+    assert '[t1] (김영희 · 담당 확인 / 2026-11-11 · 확정)' in output
     assert 'unsupported_owner' in reasons
 
 

@@ -351,8 +351,10 @@ The body (the headings are plain Markdown; there are no hidden comment markers):
   so clicking a time jumps to the line. A citation that points at no line is shown as `[?t999]` and adds a review
   reason. A citation proves where to look, not that the sentence is right.
 - **Tasks** are Markdown checkboxes with their own block ids (`^task-1`).
-- **`needs_review: true`** with the reason `summary_review` because the summary has a *Review needed* section. Other
-  reasons: uncertain type or language, a failed correction chunk, an unknown citation.
+- **`review_reasons`** lists every kind of mark in the note; `summary_review` means the summary has a *Review needed*
+  section. **`needs_review: true`** is kept for meetings to open first: a decision or a key-summary figure the transcript
+  does not support (`priority_review`), two transcriptions that disagree, an uncertain language, a failed correction
+  chunk, an unknown citation, or your own edits that had to be dropped. The example above predates this rule.
 - **Provenance**: models and revisions (`pipeline_asr`), the LLM CLI (`pipeline_llm`), and who received text
   (`external_text_to`), plus the original file name and SHA-256, so a note can always be traced to its recording.
 - Filenames use recording date and time first: `YYYY-MM-DD_HHMM_title.md`; memos use

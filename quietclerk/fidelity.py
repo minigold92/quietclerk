@@ -1,7 +1,7 @@
 """Local checks on speech and generated text. A match is not proof of agreement."""
 import re
 
-NEGATIVE = re.compile(r'않|없|아니|아닌|아닙|아닐|불가|미확정|미승인|취소|거절|보류|(?<![가-힣])(?:안(?:\s|돼|되|됩|해|하|했)|못(?:\s|하|해|했|합))|'
+NEGATIVE = re.compile(r'않|없|아니(?!까)|아닌|아닙|아닐|불가|미확정|미승인|취소|거절|보류|(?<![가-힣])(?:안(?:\s|돼|되|됩|해|하|했)|못(?:\s|하|해|했|합))|'
                       r"\b(?:not|cannot|never|no|unable|cancelled|canceled|rejected)\b|n['’]t\b", re.I)
 OPEN = re.compile(r'미정|잠정|조건부|검토\s*중|논의\s*중|제안|가능하면|상황\s*봐서|목표|가정|승인.{0,8}(?:필요|되면|나면|받으면)|'
                   r'\b(?:tentative|maybe|might|proposed|pending|target|if|subject to)\b', re.I)
@@ -19,8 +19,6 @@ _DECIMAL = re.compile(r'(?<![\w.])(?:(\d+)\s+)?point\s+(\d(?:\s+\d\b)*)\b', re.I
 _HANGUL = '영일이삼사오육칠팔구'
 _KO_DECIMAL = re.compile(r'(?<![가-힣])([영공일이삼사오육칠팔구])\s*점\s*([영공일이삼사오육칠팔구]+)(?=\s|퍼센트|프로|%|$|[.,])')
 _KO_TABLE = str.maketrans(_HANGUL + '공점', '01234567890.')
-_KO_COUNT = re.compile(r'(?<![가-힣])(?:[영공일이삼사오육칠팔구십백천만억조]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열[한두세네]?)'
-                       r'\s*(?:퍼센트(?:\s*포인트)?|프로(?!젝트|그램)|원|명|건|시간|개월|주|월|일|개|배|분|초|시)')
 _UNIT = re.compile(r'(?:퍼센트|프로(?!젝트|그램)|%|percent(?:age)?)(?:\s*(?:포인트|points?\b|p(?![a-z])))?|(?:basis\s+points?|bps?)\b|베이시스\s*포인트', re.I)
 _FIGURE = re.compile(r'(?<![\d.])([-+]?\d+(?:\.\d+)?)(?:\s*(%p|%|bp|[천만억조]\s*원|원|명|건|개월|시간|월|일|주|개|배|분|초))?', re.I)
 
@@ -56,23 +54,35 @@ def question(text):
                 and not re.search(r'[?？]\s*\S', text))
 
 
-def changed_facts(before, after):
-    """For same-language corrections: preserve order and multiplicity, not just a set."""
-    if before == after:
+# What a negation denies: 진행하지 않-, 배포 안 됩니다, 승인할 수 없-, 확정이 아니-, 배포는 보류, cannot approve.
+# "할 수밖에 없다" and "아니면" deny nothing.
+_DENIED = (
+    re.compile(r'([가-힣]{2,})지(?:는|도|를)?\s*(?:않|못|마|말)'),
+    re.compile(r'([가-힣]{2,}(?:\s+[가-힣]{2,3})?)\s+(?:안|못)\s*(?:하|해|했|합|할|한|되|돼|됐|됩|될|된)'),   # 배포는 아직 안 됩니다
+    re.compile(r'(?<![가-힣])(?:안|못)\s+([가-힣]{2,})'),
+    re.compile(r'([가-힣]{2,})\s*(?:(?:수|필요|계획|예정|생각|적|것|거|게)(?:가|는|도|이|은)?\s*)?(?<!밖에)(?<!밖에\s)없'),
+    re.compile(r'([가-힣]{2,})\s*(?:아니(?!까|면)|아닌|아닙|아닐)'),
+    re.compile(r'([가-힣]{2,})\s*(?:불가|미확정|미승인|취소|거절|보류)'),
+)
+_ENDING = re.compile(r'(?:하|되|시키|할|될|한|된|해|돼|드리|받|으로|에서|에|은|는|이|가|을|를|도|의)$')
+_DENIED_EN = re.compile(r"(?:\b(?:not|cannot|never|no|unable to)|n['’]t)\b\s+((?:\w+\s*){1,4})", re.I)
+
+
+def denied(source, claim):
+    """Whether the claim repeats, without any negation, a word that the source denies."""
+    if NEGATIVE.search(claim) or OPEN.search(claim):
         return False
-    def anchors(text):
-        return [re.sub(r'\s+', '', m[0].lower()) for pattern in (DATE, _KO_COUNT)
-                for m in pattern.finditer(text)]
-    return (figures(before) != figures(after) or anchors(before) != anchors(after)
-            or question(before) != question(after)
-            or any(bool(pattern.search(before)) != bool(pattern.search(after))
-                   for pattern in (NEGATIVE, OPEN, CONTRAST, DECIDED, REVISION)))
+    words = {_ENDING.sub('', word) for pattern in _DENIED for m in pattern.finditer(source) for word in m[1].split()}
+    if any(len(word) >= 2 and word in claim for word in words):
+        return True
+    said = {w[:5] for w in re.findall(r'[a-z]{4,}', claim.lower())}
+    return any(w[:5] in said for m in _DENIED_EN.finditer(source) for w in re.findall(r'[a-z]{4,}', m[1].lower()))
 
 
 def overstates(source, claim, *, decision=False):
     """Reject loss of a caveat, not legitimate compression of an explicit correction."""
     current = CONTRAST.split(source)[-1]
-    if NEGATIVE.search(current) and not (NEGATIVE.search(claim) or OPEN.search(claim)):
+    if denied(current, claim):
         return True
     if (decision or DECIDED.search(claim)) and not (OPEN.search(claim) or NEGATIVE.search(claim)):
         return bool(OPEN.search(current) or question(current))

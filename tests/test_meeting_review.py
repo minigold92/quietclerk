@@ -29,7 +29,22 @@ def test_other_speaker_cannot_supply_my_deadline():
     rows = [{'speaker': 'S1'}, {'speaker': 'S2'}]
     text, reasons = verify_summary('## 할 일\n- [ ] 문서 작성 (S1 / 내일) [t1, t2]', rows,
                                    ['제가 문서를 작성할게요.', '제가 내일까지 번역할게요.'], {}, '20261110-100000')
-    assert 'unsupported_deadline' in reasons and '내일 · 근거 확인' in text and '- [ ]' not in text
+    assert 'unsupported_deadline' in reasons and '- [ ] 문서 작성 (S1 / 내일 · 근거 확인)' in text
+
+
+def test_assigned_work_stays_in_the_checklist_with_its_doubt_marked():
+    rows = [{'speaker': 'S1'}, {'speaker': 'S2', 'speaker_uncertain': True}]
+    said = ['점검 문서는 다음 주까지 작성 부탁드립니다.', '제가 서버를 점검하겠습니다.']
+    text, _ = verify_summary('## 할 일\n- [ ] 점검 문서 작성 (이지안 / 기한 미정) [t1]\n- [ ] 서버 3대 점검 (S2 / 기한 미정) [t2]', rows, said, {})
+    assert '- [ ] 점검 문서 작성 (이지안 · 담당 확인 / 기한 미정) [t1]' in text
+    assert '- [ ] 서버 3대 점검 (S2 · 담당 확인 / 기한 미정) [t2] · 화자 확인 ⚠ 숫자 확인' in text
+    assert '## 확인 필요' not in text
+    for speech in ('서버 점검해서 알려 주시면 됩니다.', '서버는 점검해야 됩니다.', '서버 점검할 예정입니다.'):   # asked for, by nobody in particular
+        text, reasons = verify_summary('## 할 일\n- [ ] 서버 점검 (S1 / 기한 미정) [t1]', rows, [speech], {})
+        assert '- [ ] 서버 점검 (S1 · 담당 확인 / 기한 미정)' in text and 'unsupported_owner' in reasons, speech
+    for speech in ('서버를 점검할까요?', '서버를 점검해야 될까요?', '저는 서버 점검을 맡지 않겠습니다.', '서버 상태가 좋네요.'):
+        text, _ = verify_summary('## 할 일\n- [ ] 서버 점검 (S1 / 기한 미정) [t1]', rows, [speech], {})
+        assert '- [ ]' not in text and '## 확인 필요' in text, speech
 
 
 def test_assent_alone_cannot_become_a_task():

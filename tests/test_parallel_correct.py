@@ -320,12 +320,12 @@ def test_the_stage_hands_the_setting_to_the_correction(tmp_path, monkeypatch, pa
     work.mkdir()
     for name in ('turns', 'second_pass'):
         (work / f'{name}.json').write_text('[]')
-    settings = config.load(environ={'QC_ROOT': str(tmp_path)}).snapshot() | {'providers.parallel': parallel}
+    settings = config.load(environ={'QC_ROOT': str(tmp_path)}).snapshot() | {'providers.parallel': parallel, 'vocabulary.terms': ['OCP']}
     ctx = SimpleNamespace(settings=settings, paths={'turns': work / 'turns.json', 'second_pass': work / 'second_pass.json'},
                           job={'language_override': None}, load=lambda n: [], record=None, checkpoint=None,
                           current_stage='correct', call_seq=1)
     text._correct(ctx, work / 'out.json')
-    assert seen == [{'parallel': parallel}]
+    assert seen == [{'parallel': parallel, 'terms': ['OCP']}]
 
 
 def test_pipeline_calls_share_a_slot_and_a_provider_check_needs_it_alone():

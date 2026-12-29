@@ -27,7 +27,7 @@ def summary_items(summary, turns):
         flags = []
         if not times or any(not 0 <= i < len(turns) for i in ids):
             flags.append('근거 시각 확인')
-        if any(x in text for x in ('근거 확인', '숫자 확인', 'Check source', 'Check numbers', '원음 확인', 'Check audio')):
+        if any(x in text for x in ('근거 확인', '담당 확인', '숫자 확인', 'Check source', 'Check numbers', '원음 확인', 'Check audio')):
             flags.append('확인 필요')
         yield {'kind': '할 일' if TASK.match(line) else heading, 'text': text, 'times': times, 'flags': flags,
                'source': f't{ids[0]+1}' if ids else None}

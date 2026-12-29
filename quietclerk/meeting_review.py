@@ -165,7 +165,7 @@ def history_for(con, root, vault, row, meta, summary):
         if line.startswith('## '):
             review = line[3:].strip() in ('확인 필요', 'Review needed')
         match = CITATION.search(line)
-        if not review and match and not any(w in line for w in ('근거 확인', '숫자 확인', '원음 확인', 'Check source', 'Check numbers', 'Check audio')):
+        if not review and match and not any(w in line for w in ('근거 확인', '담당 확인', '숫자 확인', '원음 확인', 'Check source', 'Check numbers', 'Check audio')):
             points.append({'source': re.search(r't\d+', match[0])[0], 'text': CITATION.sub('', line)})
     if not points:
         return []

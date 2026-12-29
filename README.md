@@ -60,9 +60,13 @@ does the same job with hardware you probably own:
   from, so you can check it in seconds. Owners, deadlines and numbers are then checked against those
   lines in code; anything the cited line does not say is marked for review, and "next Friday" becomes
   a date. **Check audio** marks lines kept as transcribed when an edit could change a number,
-  date or negation. **Check speaker** marks overlapping or ambiguous voices. **Check source**
+  date or negation; edits that only change the spelling ("two weeks" said, "2 weeks" written) are kept.
+  **Check speaker** marks overlapping or ambiguous voices. **Check source**
   also flags possible questions mistaken for decisions and corrections in the next turn.
-  Tasks with insufficient evidence stay under **Review needed**, outside the checklist.
+  A task with an uncertain owner stays in the checklist, marked **check owner**. A question, a refusal or work
+  nobody was given goes under **Review needed** instead.
+  In the list of minutes, **Needs review** is kept for meetings to open first, such as an unsupported
+  decision or a wrong figure in the key summary.
   Play the timestamp to verify. Shared recognition errors and later corrections can slip through.
   Use **Redo from scratch** for the new speaker and correction checks on older recordings;
   re-summarizing reuses their existing transcript.

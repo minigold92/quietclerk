@@ -272,6 +272,15 @@ def replace_speaker_names(summary, speakers):
     return ''.join(pieces)
 
 
+# Reasons to open this meeting before others. The rest stay in review_reasons and on the lines they concern;
+# every meeting has some, so they can't tell meetings apart. lib/jobs.js needsReview is the same rule.
+URGENT = {'priority_review', 'audio_disagreement', 'language_uncertain', 'speaker_overrides_dropped', 'transcript_edits_dropped'}
+
+
+def needs_review(reasons):
+    return any(r in URGENT or r.startswith('unknown_citation:') or 'failed' in r for r in reasons)
+
+
 def components(job, recorded, turns, texts, meta, summary, notes, engines, processed_at,
                language='ko', language_detected=None, output_language=None, review_reasons=(),
                dropped=(), speaker_review=()):
@@ -301,6 +310,8 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
     summary = replace_speaker_names(summary, meta.get('speakers', {}))
     tasks, summary = split_tasks(safe_summary(summary))
     messages = {
+        'priority_review': ('Check the decisions and key figures first: some do not match the cited speech.',
+                            '결정 사항이나 핵심 숫자가 인용한 대화록과 맞지 않습니다. 먼저 확인해 주세요.'),
         'audio_disagreement': ('Two transcriptions disagree or one is incomplete. Check the audio at the marked times.',
                                '두 받아쓰기가 다르거나 일부가 빠졌습니다. 표시된 시각의 원음을 확인해 주세요.'),
         'correction_review': ('Some automatic edits could change the meaning. Check the original transcription.',
@@ -315,8 +326,8 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
                               '여러 후보를 비교할 수 없어 한 후보로 받아쓴 구간이 있습니다. 원음을 확인해 주세요.'),
         'speaker_review': ('Speaker labels require review (merged fragments, speaker cap or low confidence).',
                            '화자 병합·화자 수 상한 또는 낮은 신뢰도로 화자 구분을 확인해야 합니다.'),
-        'unsupported_owner': ('A task owner is not backed by its cited lines; it is marked "check source".',
-                              '할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였습니다.'),
+        'unsupported_owner': ('A task owner is not backed by its cited lines; it is marked "check owner".',
+                              '할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘담당 확인’을 붙였습니다.'),
         'unsupported_deadline': ('A task deadline is not backed by its cited lines; it is marked "check source".',
                                  '할 일 기한이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였습니다.'),
         'unsupported_number': ('Some numbers or units differ from the cited lines; check marked figures.',
@@ -346,7 +357,7 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
                                      ((s.get('name') if s.get('confirmed') else
                                        (s.get('name') + (' (estimated)' if en else ' (추정)')) if s.get('name') else None),
                                       s.get('role')) if v) for label, s in sorted(speakers.items())],
-        'speaker_count': speaker_count(turns, texts), 'status': 'draft', 'needs_review': bool(reasons),
+        'speaker_count': speaker_count(turns, texts), 'status': 'draft', 'needs_review': needs_review(reasons),
         'review_reasons': reasons, 'source_file': job['source_name'], 'source_sha256': job['sha256'], 'job_id': job['job_id'],
         'pipeline_asr': engines.get('transcribe', []), 'pipeline_llm': engines.get('postprocess', []),
         'external_text_to': engines.get('external_text_to', []), 'processed_at': processed_at.isoformat(timespec='seconds'),

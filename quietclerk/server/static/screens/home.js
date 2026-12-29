@@ -7,7 +7,7 @@ import {L, onLang} from '../lib/i18n.js';
 import {get, post} from '../lib/api.js';
 import {live, subscribe, refreshStatus, elapsed} from '../lib/live.js';
 import {btn, chip, say, empty, problemBlock, announce} from '../lib/ui.js';
-import {describe, loadJobs, STAGES, stageLabel, providerLabel, jobName, fileNote, LOGIN_COMMAND} from '../lib/jobs.js';
+import {describe, loadJobs, STAGES, stageLabel, providerLabel, jobName, fileNote, needsReview, LOGIN_COMMAND} from '../lib/jobs.js';
 import {jobCard, makeActions, problemBanner, recheckLogin} from '../lib/cards.js';
 import {dur, clock, localTime, sameLocalDay, gigabytes, monthDayTime} from '../lib/fmt.js';
 import {setTitle, syncEngineControls} from '../lib/shell.js';
@@ -290,23 +290,13 @@ export async function mount({content}) {
       h('div', {class: 'list-head counted'}, h('h2', {id: 'today-h'}, L('오늘 쓴 회의록', 'Minutes drafted today')), h('span', {class: 'count'}, String(done.length)),
         h('span', {class: 'spacer'}), btn({kind: 'ghost', small: true, href: '/notes', label: L('전체 보기', 'View all')})),
       done.length ? done.map((job) => {
-        const reasons = parseReasons(job);
         const file = fileNote(job);
         return h('div', {class: 'item'},
           h('div', null, h('a', {class: 't', href: `/notes/${encodeURIComponent(job.job_id)}`}, jobName(job)),
             h('div', {class: 'meta'}, h('span', null, localTime(job.updated_at)), job.duration_sec ? h('span', null, dur(job.duration_sec)) : null,
               file ? h('span', {class: 'file mono'}, file) : null)),
-          h('div', {class: 'side-r'}, reasons.length ? chip('warn', '!', L(`확인 필요 ${reasons.length}`, `${reasons.length} to check`)) : null));
+          h('div', {class: 'side-r'}, needsReview(job) ? chip('warn', '!', L('확인 필요', 'Needs review')) : null));
       }) : h('div', {class: 'item full'}, h('p', {class: 'small muted'}, L('오늘 쓴 회의록이 아직 없어요.', 'No minutes written today yet.'))));
-  }
-
-  function parseReasons(job) {
-    try {
-      const list = JSON.parse(job.review_reasons || '[]');
-      return Array.isArray(list) ? list : [];
-    } catch (_) {
-      return [];
-    }
   }
 
   function toggle(v) {
