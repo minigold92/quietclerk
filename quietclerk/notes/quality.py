@@ -219,6 +219,9 @@ def evidence_quantities(text):
 
 
 def unsupported_quantities(claim, evidence):
+    # "2g" for a cited "투지": only that size counts as said, not a bare 2 elsewhere in the claim.
+    said = set(_sizes(evidence))
+    claim = _SIZE.sub(lambda m: ' ' if m['digits'] and _size(m) in said else m[0], claim)
     have = evidence_quantities(evidence)
     numbers = {value for value, _ in have}
     missing = set()
@@ -255,15 +258,16 @@ OPPOSITES = (('인상', '인하'), ('증가', '감소'), ('상승', '하락'), (
              ('increase', 'decrease'), ('include', 'exclude'), ('before', 'after'), ('minimum', 'maximum'))
 
 
+def _size(m):
+    if m['digits']:
+        return m['digits'], m['letter'].lower()
+    value = TRANSLITERATED.get(m['spoken']) or {'트리': 3, '에이트': 8}.get(m['spoken']) or _sino_number(m['spoken'])
+    return str(value), _LETTERS[m['read']]
+
+
 def _sizes(text):
-    found = []
-    for m in _SIZE.finditer(text):
-        if m['digits']:
-            found.append((m['digits'], m['letter'].lower()))
-        elif _UNIT_END.match(text, m.end()) or text.startswith(('용', '쪽'), m.end()):
-            value = TRANSLITERATED.get(m['spoken']) or {'트리': 3, '에이트': 8}.get(m['spoken']) or _sino_number(m['spoken'])
-            found.append((str(value), _LETTERS[m['read']]))
-    return found
+    return [_size(m) for m in _SIZE.finditer(text)
+            if m['digits'] or _UNIT_END.match(text, m.end()) or text.startswith(('용', '쪽'), m.end())]
 
 
 def _stated(text):
@@ -334,29 +338,27 @@ def _same_quantities(before, after):
     return True
 
 
-def _respelled(before, after, terms):
-    """`before` in the spelling of `after` where only the spacing changed ("안나와" -> "안 나와") or where the
-    correction only wrote a word-list term ("안 시블" -> Ansible)."""
-    written = [re.compile(r'\s+'.join(map(re.escape, term.split())) + r'[가-힣]{0,3}[.,!?]*', re.I) for term in terms]
+def _respelled(before, after):
+    """`before` in the spelling of `after` where only the spacing changed ("안나와" -> "안 나와")."""
     a, b = before.split(), after.split()
     result = []
     for tag, i, j, x, y in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
         old, new = ' '.join(a[i:j]), ' '.join(b[x:y])
         if re.sub(r'[\s.,!]', '', old).casefold() == re.sub(r'[\s.,!]', '', new).casefold():
             result.append(new)
-        elif (tag == 'replace' and j - i <= 4 and not re.search(r'\d', old) and not DATE.search(old)
-                and any(term.fullmatch(new) for term in written)):
-            result.append(new)
         elif old:
             result.append(old)
     return ' '.join(result)
 
 
-def changed_facts(before, after, terms=()):
-    """Whether a same-language correction changed what was said rather than how it is spelled."""
+def changed_facts(before, after):
+    """Whether a same-language correction changed what was said rather than how it is spelled.
+
+    A word-list term gets no exception: "슬랙은 안 돼요" -> "Slack은 돼요" also only writes a listed term.
+    """
     if before == after:
         return False
-    before = _respelled(before, after, terms)
+    before = _respelled(before, after)
 
     def dates(text):
         return [re.sub(r'\s+', '', m[0].lower()) for m in DATE.finditer(text)]

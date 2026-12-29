@@ -6,7 +6,7 @@ from . import config, providers as llm
 from .sound import similarity
 from .transcript import stamp, window_text
 
-CORRECT_PROMPT_VERSION = 6   # also bumped when the check on the corrected text or on misheard forms changes
+CORRECT_PROMPT_VERSION = 7   # also bumped when the check on the corrected text or on misheard forms changes
 CLASSIFY_PROMPT_VERSION = 5
 SUMMARY_PROMPT_VERSION = 6
 SUMMARY_TEMPLATE_VERSION = 4
@@ -109,7 +109,7 @@ def _misheard(rows, lines, terms):
             alike = similarity(form, term, reading)
             # "레디스" for Redis was heard right; only the word list decides how it is written.
             respelled = alike == 1 and not listed and re.search('[A-Za-z]', term) and not re.search('[A-Za-z]', form)
-            if alike >= MIN_SOUND and form != term and not respelled and not changed_facts(form, term, terms):
+            if alike >= MIN_SOUND and form != term and not respelled and not changed_facts(form, term):
                 heard.append(form)
         if heard and 2 <= len(term) <= 40:
             kept.append({'term': term, 'heard': heard})
@@ -145,7 +145,7 @@ def meeting_context(turns, terms=()):
     return context, f'context: {engine}'
 
 
-def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='ko', terms=(), context=None):
+def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='ko', context=None):
     from .notes.quality import changed_facts
     chunk = turns[lo:hi]
     lines = [{'id': lo + i, 'speaker': t['speaker'], 'start': stamp(t['start']), 'text': t['text']}
@@ -175,21 +175,21 @@ def _correct_span(turns, alt_words, lo, hi, texts, notes, min_size=8, language='
     except llm.LLMError as exc:
         if hi - lo >= 2 * min_size:
             mid = (lo + hi) // 2
-            _correct_span(turns, alt_words, lo, mid, texts, notes, min_size, language, terms, context)
-            _correct_span(turns, alt_words, mid, hi, texts, notes, min_size, language, terms, context)
+            _correct_span(turns, alt_words, lo, mid, texts, notes, min_size, language, context)
+            _correct_span(turns, alt_words, mid, hi, texts, notes, min_size, language, context)
         else:
             notes.append(f'correct {lo}-{hi - 1}: failed ({exc})')
         return
     notes.append(f'correct {lo}-{hi - 1}: {engine}')
     for i in range(lo, hi):
         text = fixed[i].strip()
-        if not text or changed_facts(texts[i], text, terms):
+        if not text or changed_facts(texts[i], text):
             notes.append(f'correction_review:{line_id(i)}')
         else:
             texts[i] = text
 
 
-def correct(turns, alt_words, language='ko', parallel=1, terms=(), context=None):
+def correct(turns, alt_words, language='ko', parallel=1, context=None):
     """Correct the turns in chunks of CORRECT_CHUNK_TURNS, at most `parallel` chunks at a time.
 
     A chunk is independent of the others: its prompt holds only its own turns, the same stretch of the second pass
@@ -202,7 +202,7 @@ def correct(turns, alt_words, language='ko', parallel=1, terms=(), context=None)
     def chunk(span):
         lo, hi = span
         texts, notes = list(original), []
-        _correct_span(turns, alt_words, lo, hi, texts, notes, language=language, terms=terms, context=context)
+        _correct_span(turns, alt_words, lo, hi, texts, notes, language=language, context=context)
         return texts[lo:hi], notes
 
     texts, notes = list(original), []

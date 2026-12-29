@@ -112,6 +112,11 @@ def test_deadline_resolution_and_certainty(deadline, spoken, expected, unsupport
     ('진료 차트 1~10 문서와 대분류 1~4', '진료 차트 일부터 십까지 해당하는 문서, 대분류 일 이 삼 사', True),
     ('다음 주는 2026-11-02~2026-11-08이다', '제가 다음 주까지 테스트하겠습니다', True),
     ('코딩 보조에 2장, OCR에 1~2장', '코딩 보조 두 장 떼고 OCR 하면 한 두 장 이상', True),
+    ('2g 레플리카를 유지한다', '나머지는 그냥 투지의 육십칠로 냅둘 거냐', True),
+    ('3G·4G를 묶고 27B를 올린다', '삼지랑 사지를 묶고 이십칠비 모델을 올려요', True),
+    ('4G 레플리카를 유지한다', '나머지는 그냥 투지로 냅둘 거냐', False),
+    ('2g 레플리카 2개를 유지한다', '나머지는 그냥 투지로 냅둘 거냐', False),  # a size is not a count
+    ('일정은 1주다', '그건 일지에 적어 주세요', False),
 ])
 def test_spoken_numbers_in_cited_lines_support_figures(claim, spoken, supported):
     _, reasons = verify(f'- {claim} [t1]', spoken)

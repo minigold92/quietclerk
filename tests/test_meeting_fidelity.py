@@ -50,11 +50,18 @@ def test_spelling_the_same_thing_is_not_a_changed_fact(heard, written):
     assert not changed_facts(heard, written)
 
 
-def test_word_list_terms_are_written_but_do_not_hide_other_changes():
-    assert not changed_facts('안 시블로 배포합니다', 'Ansible로 배포합니다', ['Ansible'])
-    assert changed_facts('안 시블로 세 대 배포합니다', 'Ansible로 네 대 배포합니다', ['Ansible'])
-    assert changed_facts('앤 시블로 배포합니다', 'Ansible로 배포하지 않습니다', ['Ansible'])
-    assert changed_facts('3 건', 'OCP', ['OCP'])
+@pytest.mark.parametrize('heard,written,changed', [
+    ('슬랙은 안 돼요', 'Slack은 돼요', True), ('레그 안 씁니다', 'RAG 씁니다', True), ('안 시블 안 써요', 'Ansible 써요', True),
+    ('슬랙은 못 써요', 'Slack은 써요', True), ('슬랙은 됩니다', 'Slack은 안 됩니다', True), ('3 건', 'OCP', True),
+    ('앤 시블로 세 대 배포합니다', 'Ansible로 네 대 배포합니다', True),
+    ('슬랙은 안 돼요', 'Slack은 안 돼요', False), ('앤 시블로 배포합니다', 'Ansible로 배포합니다', False),
+    ('비 삼백 장비', 'B300 장비', False), ('엔브이 에프피 포', 'NVFP4', False), ('오 시피 클러스터', 'OCP 클러스터', False)])
+def test_writing_a_listed_term_does_not_hide_a_changed_fact(monkeypatch, heard, written, changed):
+    monkeypatch.setattr(postprocess.llm, 'complete',
+                        lambda prompt, validate, **k: (validate(json.dumps([{'id': 0, 'text': written}])), 'local'))
+    texts, notes = postprocess.correct([{'start': 0, 'end': 1, 'speaker': 'S1', 'text': heard}], [])
+    assert texts == [heard if changed else written]
+    assert any(n.startswith('correction_review') for n in notes) is changed
 
 
 @pytest.mark.parametrize('source,claim,wrong', [

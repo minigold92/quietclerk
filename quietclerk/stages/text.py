@@ -55,16 +55,16 @@ def _correct(ctx, out):
         raise ValueError('second pass evidence changed')
     # Disjoint snippets aren't continuous context. Compare them locally instead
     # of concatenating unrelated utterances into the correction prompt.
-    language, terms = processing_language(ctx), ctx.settings.get('vocabulary.terms', [])
+    language = processing_language(ctx)
     context, context_notes = None, []
     with _legacy_llm(ctx):
         if language == 'ko' and len(turns) > config.CORRECT_CHUNK_TURNS:   # one chunk already sees everything
-            context, note = postprocess.meeting_context(turns, terms)
+            context, note = postprocess.meeting_context(turns, ctx.settings.get('vocabulary.terms', []))
             context_notes.append(note)
         texts, notes = postprocess.correct(
             turns, _artifact_rows(alt) if spans is None else [], language,
             parallel=ctx.settings.get('providers.parallel', config.DEFAULTS['providers.parallel']),
-            terms=terms, context=context)
+            context=context)
     result = {'texts': texts, 'notes': context_notes + notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])}
     if context:
         result['context'] = context
