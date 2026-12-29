@@ -64,13 +64,16 @@ _DENIED = (
     re.compile(r'([가-힣]{2,})\s*(?:아니(?!까|면)|아닌|아닙|아닐)'),
     re.compile(r'([가-힣]{2,})\s*(?:불가|미확정|미승인|취소|거절|보류)'),
 )
+# A claim may keep the denial in another word: "컨슈머를 안 돌리게" written as "컨슈머 비활성화".
+_LEFT_OUT = re.compile(r'비활성|미적용|미반영|미사용|제외|배제|중지|중단|차단|막[는고아기도]|끄[고기는도]|끈다|꺼|빼[고기는]|뺀|미루|미룬|미뤄|연기|'
+                       r'\b(?:disabl|exclud|stop|block|postpon|skip|without)', re.I)
 _ENDING = re.compile(r'(?:하|되|시키|할|될|한|된|해|돼|드리|받|으로|에서|에|은|는|이|가|을|를|도|의)$')
 _DENIED_EN = re.compile(r"(?:\b(?:not|cannot|never|no|unable to)|n['’]t)\b\s+((?:\w+\s*){1,4})", re.I)
 
 
 def denied(source, claim):
     """Whether the claim repeats, without any negation, a word that the source denies."""
-    if NEGATIVE.search(claim) or OPEN.search(claim):
+    if NEGATIVE.search(claim) or OPEN.search(claim) or _LEFT_OUT.search(claim):
         return False
     words = {_ENDING.sub('', word) for pattern in _DENIED for m in pattern.finditer(source) for word in m[1].split()}
     if any(len(word) >= 2 and word in claim for word in words):

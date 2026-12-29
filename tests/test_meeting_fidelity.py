@@ -60,6 +60,7 @@ def test_word_list_terms_are_written_but_do_not_hide_other_changes():
     ('진행하지 않습니다', '진행하지 않는다', False), ('문제 없이 배포했습니다', '배포를 마쳤다', False),
     ('이전할 수밖에 없습니다', '서버를 이전한다', False), ('메일 아니면 전화로 공유합니다', '메일로 공유한다', False),
     ('시간이 없어서 배포부터 합니다', '배포를 먼저 한다', False),
+    ('로컬에서는 알림 안 하게 하죠', '로컬 알림을 비활성화한다', False), ('일정에 걸리면 이전 안 하고요', '일정에 걸리면 이전에서 뺀다', False),
 ])
 def test_only_a_denied_word_repeated_as_fact_is_an_overstatement(source, claim, wrong):
     assert overstates(source, claim) is wrong
