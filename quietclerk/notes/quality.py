@@ -246,9 +246,24 @@ _GLUED_UNITS = {'월', '%', '개월', '시간'}
 _NATIVE_UNITS = {'개', '명', '시', '시간', '건', '가지', '개월', '주'}
 _THIS = {'건', '번', '분', '일', '점', '쪽', '장', '대', '시', '개', '명', '위', '회'}   # 이 건, 이번: "this", not 2
 _EXACT_UNITS = {'%', '%p', 'bp', '만원', '억원', '천원', '조원'}
+# Sizes read out letter by letter: 투지, 사지 = 2G, 4G; 이십칠비 = 27B.
+_SIZE = re.compile(r'(?<![가-힣A-Za-z0-9.])(?:(?P<digits>\d+)\s?(?P<letter>[GBKT])(?![A-Za-z])|(?P<spoken>[일이삼사오육칠팔구십백]+|'
+                   + '|'.join(sorted({*TRANSLITERATED, '트리', '에이트'}, key=len, reverse=True)) + r')\s?(?P<read>지|비|케이|티))', re.I)
+_LETTERS = {'지': 'g', '비': 'b', '케이': 'k', '티': 't'}
 OPPOSITES = (('인상', '인하'), ('증가', '감소'), ('상승', '하락'), ('상향', '하향'), ('확대', '축소'), ('찬성', '반대'),
              ('포함', '제외'), ('최대', '최소'), ('이상', '이하'), ('이전', '이후'), ('수입', '지출'), ('매수', '매도'),
              ('increase', 'decrease'), ('include', 'exclude'), ('before', 'after'), ('minimum', 'maximum'))
+
+
+def _sizes(text):
+    found = []
+    for m in _SIZE.finditer(text):
+        if m['digits']:
+            found.append((m['digits'], m['letter'].lower()))
+        elif _UNIT_END.match(text, m.end()) or text.startswith(('용', '쪽'), m.end()):
+            value = TRANSLITERATED.get(m['spoken']) or {'트리': 3, '에이트': 8}.get(m['spoken']) or _sino_number(m['spoken'])
+            found.append((str(value), _LETTERS[m['read']]))
+    return found
 
 
 def _stated(text):
@@ -283,6 +298,7 @@ def _stated(text):
         maybe.add((str(_sino_number(run)) if re.search('[십백천만억]', run) else
                    str(int(''.join(str(SINO[c]) for c in run))), ''))
     maybe.update((str(SINO[m[0]]), '') for m in re.finditer(r'(?<![가-힣])[일삼사오육칠팔구](?=(?:으?로|에|은|을|과|까지|부터|번)(?![가-힣]))', text))
+    maybe.update((value, '') for value, _ in _sizes(text))
     maybe.update((value, '월') for word, value in (('유월', '6'), ('시월', '10')) if word in text)
     if re.search(r'(?<![가-힣])네(?![가-힣])', text):
         maybe.add(('4', ''))   # "네, 시간" / "네 시간"
@@ -308,6 +324,9 @@ def _same_quantities(before, after):
             any(not supported(x, maybe_second, second) for x in a - b)):
         return False
     if a == b and first != second:   # 11일이 아니라 18일 -> 18일이 아니라 11일
+        return False
+    sizes, others = _sizes(before), _sizes(after)
+    if len(sizes) == len(others) and sizes != others:   # 삼지, 사지 -> 4G, 3G
         return False
     gone, came = Counter(names_first) - Counter(names_second), Counter(names_second) - Counter(names_first)
     if gone:   # H200 -> H300; a name that was only spelled out before has nothing to contradict
