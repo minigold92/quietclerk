@@ -55,12 +55,19 @@ def _correct(ctx, out):
         raise ValueError('second pass evidence changed')
     # Disjoint snippets aren't continuous context. Compare them locally instead
     # of concatenating unrelated utterances into the correction prompt.
+    language, terms = processing_language(ctx), ctx.settings.get('vocabulary.terms', [])
+    context, context_notes = None, []
     with _legacy_llm(ctx):
+        if language == 'ko' and len(turns) > config.CORRECT_CHUNK_TURNS:   # one chunk already sees everything
+            context, note = postprocess.meeting_context(turns, terms)
+            context_notes.append(note)
         texts, notes = postprocess.correct(
-            turns, _artifact_rows(alt) if spans is None else [], processing_language(ctx),
+            turns, _artifact_rows(alt) if spans is None else [], language,
             parallel=ctx.settings.get('providers.parallel', config.DEFAULTS['providers.parallel']),
-            terms=ctx.settings.get('vocabulary.terms', []))
-    result = {'texts': texts, 'notes': notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])}
+            terms=terms, context=context)
+    result = {'texts': texts, 'notes': context_notes + notes, 'turns_sha256': artifacts.sha256(ctx.paths['turns'])}
+    if context:
+        result['context'] = context
     if spans is not None:
         from ..meeting_review import disagreement
         from ..transcript import window_text

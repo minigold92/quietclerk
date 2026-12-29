@@ -325,7 +325,7 @@ def test_the_stage_hands_the_setting_to_the_correction(tmp_path, monkeypatch, pa
                           job={'language_override': None}, load=lambda n: [], record=None, checkpoint=None,
                           current_stage='correct', call_seq=1)
     text._correct(ctx, work / 'out.json')
-    assert seen == [{'parallel': parallel, 'terms': ['OCP']}]
+    assert seen == [{'parallel': parallel, 'terms': ['OCP'], 'context': None}]
 
 
 def test_pipeline_calls_share_a_slot_and_a_provider_check_needs_it_alone():

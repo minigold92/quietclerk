@@ -52,6 +52,7 @@ does the same job with hardware you probably own:
   file stops changing, and a note appears. Failed steps retry; nothing is processed twice.
 - **Guarded transcription.** Repeat loops and phrases models invent in silence are cut and listed.
   A word list guides correction and recognition in models that support it. Known mishearings can be replaced locally.
+  Long Korean meetings are read once as a whole first, so the correction knows the topic and likely misheard words.
 - **Speakers and timestamps.** Local diarization (NVIDIA Nemotron 3) and transcription
   (Cohere Transcribe 2 Nano and Cohere Transcribe 2 provide word times; Qwen3-ASR 1.7B uses word alignment)
   on Apple Silicon via MLX. An optional second pass gives the correction another transcript to consult.
