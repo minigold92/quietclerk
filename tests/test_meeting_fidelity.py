@@ -20,7 +20,7 @@ from quietclerk.transcript import turns
     ('We cannot approve it yet.', 'We can approve it.'),
     ('금리 인상을 검토합니다', '금리 인하를 검토합니다'), ('H200 서버', 'H300 서버'), ('십월에 엽니다', '12월에 엽니다'),
     ('오십삼 퍼센트', '5.3 퍼센트'), ('서버 두 대, 화면 세 개', '서버 세 대, 화면 두 개'), ('이건 다음에 봅니다', '2건 다음에 봅니다'),
-    ('안 시블로 배포합니다', '앤서블로 배포합니다'),
+    ('안 시블로 배포합니다', '앤서블로 배포합니다'), ('예산은 3.2억 원입니다', '예산은 32억 원입니다'), ('금리는 1.5%입니다', '금리는 15%입니다'),
     ('삼지랑 사지로 나눕니다', '4G랑 3G로 나눕니다'), ('투지로 나눕니다', '3G로 나눕니다'), ('투지 두 개', '2G 세 개'),
 ])
 def test_correction_preserves_only_the_disputed_line(monkeypatch, original, guess):
@@ -44,7 +44,7 @@ def test_correction_preserves_only_the_disputed_line(monkeypatch, original, gues
     ('열두 명 참석', '12명 참석'), ('삼백 개', '300개'), ('일 분기 실적', '1분기 실적'), ('안나와요 화면이', '안 나와요 화면이'),
     ('아니까 넘어갑니다', '그러니까 넘어갑니다'),
     ('투지 투지 원지로 나눕니다', '2G 2G 1G로 나눕니다'), ('사지짜리랑 삼지 쪽', '4G짜리랑 3G 쪽'), ('트리지로 바꾼', '3G로 바꾼'),
-    ('이십칠비 모델', '27B 모델'), ('투지의 67B', '2G의 67B'),
+    ('이십칠비 모델', '27B 모델'), ('투지의 67B', '2G의 67B'), ('53 버전', '5.3 버전'), ('1,000명 참석', '1000명 참석'),
 ])
 def test_spelling_the_same_thing_is_not_a_changed_fact(heard, written):
     assert not changed_facts(heard, written)

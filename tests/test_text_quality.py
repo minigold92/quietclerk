@@ -151,14 +151,6 @@ def test_calendar_is_recording_based_and_monday_start():
     assert calendar_table(None) == ''
 
 
-def test_weak_citations_are_local_and_do_not_delete_claims():
-    claim = '- 전혀 무관한 우주선 발사를 결정했습니다 [t1]'
-    output, reasons = verify(claim, ['홈 화면 버튼 크기를 바꿉니다', '전혀 무관한 우주선 발사를 결정했습니다'])
-    assert output == claim and 'weak_citation' in reasons
-    assert 'weak_citation' not in verify('- 홈 화면 버튼 크기 변경 [t1]', '홈 화면 버튼 크기를 변경합니다')[1]
-    assert 'weak_citation' in verify('- 홈 화면 버튼 크기 변경 [t999]', '홈 화면 버튼 크기를 변경합니다')[1]
-
-
 @pytest.mark.parametrize('terms', [[''], [' '], ['x' * 41], ['a\nb'], ['a\tb'], ['a\x00b'], [123],
                                   ['x'] * 201, 'not a list'])
 def test_vocabulary_rejects_unbounded_or_malformed_terms(terms):
@@ -319,7 +311,8 @@ def test_quality_metadata_becomes_human_review_without_replacement_counts(langua
                                                review_reasons=['unsupported_owner', 'unsupported_deadline',
                                                                'unsupported_number', 'weak_citation'])
     assert {'asr_dropped', 'speaker_review', 'unsupported_owner', 'unsupported_deadline',
-            'unsupported_number', 'weak_citation'} <= set(props['review_reasons'])
+            'unsupported_number'} <= set(props['review_reasons'])
+    assert 'weak_citation' not in props['review_reasons']   # retired; still stored with older meetings
     assert not props['needs_review']   # listed for the reader, but no reason to open this meeting first
     assert ('Review needed' if language == 'en' else '확인 필요') in generated
     assert 'replaced' not in generated and '123456' not in generated

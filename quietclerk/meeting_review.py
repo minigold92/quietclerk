@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import notes, search
+from . import notes, render, search
 from .postprocess import CITATION
 
 from .fidelity import DATE, DECIDED, NEGATIVE, OPEN, REVISION, figures, question
@@ -147,7 +147,9 @@ def earlier_items(con, root, before, vault):
                 elif (heading in ('결정 사항', '결정사항', '결정', 'Decisions') and CITATION.search(line)
                       and not any(w in line for w in ('확인', '미정', '잠정', 'Check source', 'Check numbers'))):
                     yield {**info, 'kind': '이전 결정 초안', 'text': CITATION.sub('', line).lstrip('-* ')}
+            names = notes.task_names(con, job)
             for ident, text in con.execute('SELECT task_id,text FROM note_tasks WHERE job_id=?', (job,)):
+                text = render.replace_speaker_names(text, names)
                 if f'- [ ] {text} ^{ident.split(":")[-1]}' in current:
                     yield {**info, 'kind': '미체크 업무', 'text': re.sub(r'\[\[#\^t\d+[^]]*\]\]', '', text).strip()}
         except (OSError, KeyError, ValueError, TypeError, AttributeError):

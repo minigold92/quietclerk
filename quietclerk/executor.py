@@ -150,6 +150,7 @@ class Executor:
             if self.registry is None:
                 from .stages import default_registry
             registry = self.registry if self.registry is not None else default_registry()
+            kept_audio = artifacts.transcribed_audio(work.parent, run_id) if run['mode'] == 'resummarize' else None
             for stage in registry:
                 ctx.current_stage, ctx.call_seq = stage.name, 1
                 ctx.checkpoint()
@@ -164,7 +165,8 @@ class Executor:
                 candidates = retry_runs if allowed and not artifacts.cache_allowed(stage.name, run['mode']) else None
                 if allowed and run['mode'] == 'resummarize' and stage.name in artifacts.RESUMMARY_KEPT:
                     # Do not compute params here: that may need models or rules the old run never used.
-                    hit = artifacts.find(work.parent, run_id, stage.output, stage.name, inputs, artifacts.ANY_PARAMS)
+                    heard = {**inputs, 'audio.wav': kept_audio} if kept_audio and 'audio.wav' in inputs else inputs
+                    hit = artifacts.find(work.parent, run_id, stage.output, stage.name, heard, artifacts.ANY_PARAMS)
                 if hit:
                     params = hit[1].get('params')
                 else:

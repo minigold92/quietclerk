@@ -6,6 +6,7 @@ process-fatal. No installed service is unloaded or migrated by this command.
 """
 import fcntl
 import logging
+import logging.handlers
 import os
 import queue
 import secrets
@@ -17,7 +18,7 @@ from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 
-from . import config, intake, selfupdate, store, store_ops, stuck
+from . import config, intake, retention, selfupdate, store, store_ops, stuck
 from .executor import Executor
 
 SUPPORT = Path.home() / 'Library/Application Support/QuietClerk'
@@ -88,6 +89,7 @@ class Runtime:
         self.monitor_interval = 60
         self.tool_check_interval = TOOL_CHECK_INTERVAL
         self._tool_check = None
+        self._next_cleanup = 0
         self.updates = selfupdate.Updates(self, worker=update_worker)
 
     def start(self):
@@ -140,6 +142,7 @@ class Runtime:
                 try:
                     self._run_maintenance(con)
                     self._delete_pending(con)
+                    self._clean_up(con)
                     executor.settings = self.settings
                     started = time.time()
                     result = executor.run_one(paused=store_ops.paused(con))
@@ -181,6 +184,10 @@ class Runtime:
                           '--unit', '건', '--source', OPS_SOURCE)
                 self._ops('metric', 'failed_final', str(counts.get('failed', 0)), '--unit', '건', '--source', OPS_SOURCE)
                 try:
+                    self._report_phone()
+                except Exception as exc:  # Syncthing may answer anything, or nothing
+                    logging.getLogger(__name__).warning('phone metric error: %s', type(exc).__name__)
+                try:
                     self._report_stuck(con)
                 except Exception as exc:  # the metric is best effort: record it and try again next round, keep serving
                     logging.getLogger(__name__).warning('stuck metric error: %s', type(exc).__name__)
@@ -188,6 +195,16 @@ class Runtime:
                     next_tool_check = time.monotonic() + self.tool_check_interval
                     self._request_tool_check()
                 self.stopping.wait(self.monitor_interval)
+
+    def _report_phone(self):
+        """Hours since the phone last connected (0 while it is connected): recordings wait on the phone meanwhile."""
+        from .server.integrations import Syncthing
+        if not (self.settings.root / '.ops').is_dir():
+            return
+        sync = Syncthing(self.settings).folder()
+        if sync['state'] in ('connected', 'disconnected'):
+            hours = (time.time() - sync['last_seen']) / 3600 if sync['state'] == 'disconnected' else 0
+            self._ops('metric', 'phone_offline_hours', f'{hours:.1f}', '--unit', '시간', '--source', OPS_SOURCE)
 
     def _report_stuck(self, con, now=None):
         found = stuck.observe(con, self.settings.get('alerts.stuck_hours'), now)
@@ -249,6 +266,17 @@ class Runtime:
                     shutil.rmtree(path)
             store_ops.finish_delete_local(con, row['job_id'])
 
+    def _clean_up(self, con):
+        """The hourly look at what may be deleted or backed up, between jobs; a failure never stops the service."""
+        if time.monotonic() < self._next_cleanup:
+            return
+        self._next_cleanup = time.monotonic() + 3600
+        for task in (retention.back_up, retention.delete_old_wavs):
+            try:
+                task(con, self.settings)
+            except Exception as exc:
+                logging.getLogger(__name__).warning('%s error: %s', task.__name__, type(exc).__name__)
+
     def request_scan(self):
         self.scan_requested.set()
 
@@ -271,7 +299,7 @@ def main(settings=None, **runtime_options):
     runtime = Runtime(settings, **runtime_options)
     logs = Path(runtime.settings.get('root')) / 'logs'
     logs.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=logs / 'pipeline.log', level=logging.INFO,
-                        format='%(asctime)s %(levelname)s %(message)s')
+    keep = logging.handlers.TimedRotatingFileHandler(logs / 'pipeline.log', when='midnight', backupCount=14, encoding='utf-8')
+    logging.basicConfig(handlers=[keep], level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     uvicorn.run(create_app(runtime), host='127.0.0.1', port=runtime.settings.get('server.port'),
                 access_log=False, log_level='warning')

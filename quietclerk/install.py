@@ -568,10 +568,6 @@ def run(*, upgrading=False, root=None, dry_run=False, adapter=None, legacy_label
             if not adapter.healthy(LABEL, paths.support, settings, started):
                 raise InstallError('new service failed authenticated status check')
             point('healthy')
-            # Trim only after startup is confirmed, still inside rollback scope.
-            backups = sorted(paths.root.glob('state.sqlite3.bak-*'), key=lambda p: p.name, reverse=True)
-            for backup in backups[3:]:
-                backup.unlink()
         except BaseException as error:
             failures = []
             if new_attempted:

@@ -89,7 +89,6 @@ const REASONS = {
   unsupported_owner: ['할 일 담당이 인용한 대화록으로 뒷받침되지 않아 ‘담당 확인’을 붙였어요', 'A task owner is not backed by the lines it cites; it is marked ‘check owner’'],
   unsupported_deadline: ['할 일 기한이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였어요', 'A task deadline is not backed by the lines it cites; it is marked ‘check source’'],
   unsupported_number: ['숫자나 단위가 인용한 대화록과 달라요. ‘숫자 확인’ 표시를 확인해 주세요', 'Some numbers or units differ from the lines they cite. Check the ‘Check numbers’ marks'],
-  weak_citation: ['일부 문장이 인용한 대화록과 겹치는 낱말이 적어요. 근거를 확인해 주세요', 'Some sentences share few words with the lines they cite. Check the evidence'],
   speaker_overrides_dropped: ['처음부터 다시 처리하면서 화자 번호가 바뀌어, 직접 확정한 이름과 합치기를 버렸어요. 화자에서 다시 정해 주세요', 'Reprocessing renumbered the speakers, so the names you confirmed and the merges were dropped. Set them again under Speakers'],
   transcript_edits_dropped: ['처음부터 다시 처리하면서 받아쓰기 글이 달라져, 직접 고친 줄을 버렸어요. 필요하면 다시 고쳐 주세요', 'Reprocessing changed the transcript, so the lines you edited were dropped. Edit them again if you need to'],
 };

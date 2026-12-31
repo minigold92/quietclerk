@@ -380,7 +380,8 @@ def note_view(runtime, job_id):
         'division': _text(props.get('division'), 40) or _text(meta.get('division'), 40),
         'language': {'detected': detected, 'processed': processed,
                      'note': processed if configured == 'same' else configured},
-        'review_reasons': [_text(reason, 200) for reason in reasons if isinstance(reason, str)][:50],
+        'review_reasons': [_text(reason, 200) for reason in reasons
+                           if isinstance(reason, str) and reason != 'weak_citation'][:50],   # retired, see render.py
         'speakers': speakers[:50], 'sections': _summary_sections(summary['text'], spans), 'turns': lines}
 
 

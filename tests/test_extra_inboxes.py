@@ -452,6 +452,25 @@ def test_folder_state_covers_every_receiving_folder_and_says_which_are_missing(t
          'count_reason': 'remote_inventory_unavailable'}]
 
 
+@pytest.mark.parametrize('seen, expected', [
+    ('2026-12-31T22:23:33.123456789+09:00', {'state': 'disconnected', 'last_seen': pytest.approx(1798723413.12, abs=.01)}),
+    ('1970-01-01T00:00:00Z', {'state': 'awaiting_acceptance'}),     # approved here, but it never connected
+    (None, {'state': 'awaiting_acceptance'})])
+def test_an_offline_phone_is_not_told_to_accept_the_folder_again(tmp_path, folders, seen, expected):
+    settings = load(tmp_path)
+    online, _ = fake_api(settings, [('rec', str(folders[0]))], {})
+
+    def api(method, endpoint, params, body=None):
+        if endpoint == 'system/connections':
+            return {'connections': {'PHONE': {'connected': False}}}
+        if endpoint == 'stats/device':
+            return {'PHONE': {'lastSeen': seen}} if seen else {}
+        assert endpoint != 'db/completion'     # says "unknown" for an offline device
+        return online(method, endpoint, params, body)
+    state = integrations.Syncthing(settings, api).folder()
+    assert {key: state.get(key) for key in expected} == expected and ('last_seen' in state) == ('last_seen' in expected)
+
+
 def test_folder_state_without_extra_folders_has_an_empty_list(tmp_path, folders):
     settings = load(tmp_path)
     api, _ = fake_api(settings, [('rec', str(folders[0]))], {})

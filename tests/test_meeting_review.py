@@ -47,9 +47,33 @@ def test_assigned_work_stays_in_the_checklist_with_its_doubt_marked():
         assert '- [ ]' not in text and '## 확인 필요' in text, speech
 
 
-def test_assent_alone_cannot_become_a_task():
-    text, _ = verify_summary('## 할 일\n- [ ] 공유 (S1 / 기한 미정) [t1]', [{'speaker': 'S1'}], ['네'], {})
+@pytest.mark.parametrize('speech', ['네', '알겠습니다.', '네, 알겠습니다.', '제가 자료를 보낼 수 없습니다.', '자료는 제가 이미 보냈습니다.',
+                                    '제가 자료를 보내 드릴까요? 검토가 필요합니다.'])
+def test_assent_refusal_question_or_finished_work_is_not_a_task(speech):
+    text, _ = verify_summary('## 할 일\n- [ ] 자료 공유 (S1 / 기한 미정) [t1]', [{'speaker': 'S1'}], [speech], {})
     assert '## 확인 필요' in text and '- [ ]' not in text
+
+
+@pytest.mark.parametrize('speech', ['제가 자료를 보내겠습니다.', '자료는 제가 보낼게요.', '초안은 이미 보냈고 최종본은 제가 보내겠습니다.',
+                                    '그러면 제가 자료 정리해서 공유하고 다음 주에 봅시다'])
+def test_own_commitment_is_a_task_with_its_owner(speech):
+    text, reasons = verify_summary('## 할 일\n- [ ] 자료 공유 (S1 / 기한 미정) [t1]', [{'speaker': 'S1'}], [speech], {})
+    assert '- [ ] 자료 공유 (S1 / 기한 미정)' in text and not reasons
+
+
+def test_a_promise_after_a_refusal_keeps_its_checkbox():
+    text, _ = verify_summary('## 할 일\n- [ ] 자료 공유 (S1 / 기한 미정) [t1]', [{'speaker': 'S1'}],
+                             ['발표는 안 하는 걸로 하고 자료는 제가 공유해 놓을게요'], {})
+    assert '- [ ] 자료 공유 (S1 · 담당 확인 / 기한 미정)' in text   # the owner check is stricter than the checkbox
+
+
+def test_acknowledging_a_cited_request_is_a_task():
+    text, reasons = verify_summary('## 할 일\n- [ ] 자료 공유 (S1 / 기한 미정) [t1, t2]', [{'speaker': 'S2'}, {'speaker': 'S1'}],
+                                   ['자료 공유해 주세요.', '네, 알겠습니다.'], {})
+    assert '- [ ] 자료 공유 (S1 / 기한 미정)' in text and not reasons
+    text, _ = verify_summary('## 할 일\n- [ ] 자료 공유 (S1 / 기한 미정) [t1, t2]', [{'speaker': 'S2'}, {'speaker': 'S1'}],
+                             ['자료 그거 공유 좀', '알겠습니다'], {})
+    assert '- [ ] 자료 공유' in text
 
 
 def test_review_does_not_hide_evidence_or_run_twice():

@@ -842,9 +842,9 @@ export async function mount({content}) {
     const rows = [
       [L('원본 사본', 'Recording copy'), 'archive/', L('지울 때까지', 'Until you delete it')],
       [L('변환한 음성(WAV)', 'Converted audio (WAV)'), 'work/', L(`회의록을 쓰고 ${days}일`, `${days} days after the note`)],
-      [L('중간 결과(대화록 등)', 'Working files (transcripts etc.)'), 'work/', L('새 회의록이 성공하면 이전 것 정리', 'Older ones cleaned after a new success')],
+      [L('중간 결과(대화록 등)', 'Working files (transcripts etc.)'), 'work/', L('지울 때까지', 'Until you delete it')],
       [L('로그', 'Logs'), 'logs/', L('14일 · 작업 번호만, 회의 내용은 안 남겨요', '14 days · job IDs only, no meeting content')],
-      [L('DB 백업', 'Database backups'), 'state.sqlite3.bak-*', L('최근 3개', 'Latest 3')],
+      [L('DB 백업', 'Database backups'), 'state.sqlite3.bak-*', L('하루 한 번 · 최근 3개 · 같은 디스크', 'Daily · latest 3 · on the same disk')],
       [L('노트 옮기기 백업', 'Note conversion backup'), 'note-backups/', L('지울 때까지', 'Until you delete it')],
       [L('회의록 노트', 'Notes'), null, L('내 것 · 엔진은 지우지 않아요', 'Yours · the engine never deletes them')],
     ];

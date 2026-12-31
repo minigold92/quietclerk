@@ -70,6 +70,12 @@ def _artifact(root, row, name):
         raise OverrideConflict('artifact_unavailable') from exc
 
 
+def stored_names(con, job_id, rows=None):
+    """{label: row} of the speakers with a confirmed name, as replace_speaker_names takes it."""
+    rows = _stored(con, job_id)[0].values() if rows is None else rows
+    return {row['label']: row for row in rows if row['confirmed'] and row['name'] and not row['merged_into']}
+
+
 def load_current(con, job, root):
     if not job['current_run_id']:
         raise OverrideConflict('transcript_unavailable')

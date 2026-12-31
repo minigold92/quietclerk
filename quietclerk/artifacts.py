@@ -73,6 +73,23 @@ def reuse(source, target):
 RESUMMARY_KEPT = ('convert', 'diarize', 'detect_language', 'transcribe', 'second_pass', 'turns', 'correct')
 
 
+def transcribed_audio(runs_dir, current_run):
+    """Hash of the converted audio behind the newest earlier speaker separation, or None.
+
+    The WAV itself is deleted some days after the note. Converting the recording again may give other bytes
+    (a newer ffmpeg), which must not make a re-summary transcribe the meeting again.
+    """
+    found = []
+    for path in Path(runs_dir).glob('*/diarize.json'):
+        try:
+            meta = json.loads(metadata(path).read_text(encoding='utf-8'))
+            if path.parent.name != current_run and meta['ok'] is True and meta['output_sha256'] == sha256(path):
+                found.append((meta['created_at'], meta['inputs']['audio.wav']))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return max(found)[1] if found else None
+
+
 def cache_allowed(stage, mode):
     # v1 files have no verified metadata; legacy jobs may nevertheless have valid v2 runs.
     if stage in ('note', 'render'):

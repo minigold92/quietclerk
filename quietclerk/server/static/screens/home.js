@@ -7,9 +7,9 @@ import {L, onLang} from '../lib/i18n.js';
 import {get, post} from '../lib/api.js';
 import {live, subscribe, refreshStatus, elapsed} from '../lib/live.js';
 import {btn, chip, say, empty, problemBlock, announce} from '../lib/ui.js';
-import {describe, loadJobs, STAGES, stageLabel, providerLabel, jobName, fileNote, needsReview, LOGIN_COMMAND} from '../lib/jobs.js';
+import {describe, loadJobs, STAGES, stageLabel, providerLabel, jobName, fileNote, needsReview, lateHours, LOGIN_COMMAND} from '../lib/jobs.js';
 import {jobCard, makeActions, problemBanner, recheckLogin} from '../lib/cards.js';
-import {dur, clock, localTime, sameLocalDay, gigabytes, monthDayTime} from '../lib/fmt.js';
+import {dur, clock, localTime, shortEpoch, sameLocalDay, gigabytes, monthDayTime} from '../lib/fmt.js';
 import {setTitle, syncEngineControls} from '../lib/shell.js';
 import {engineCard} from '../lib/engine-connect.js';
 
@@ -90,9 +90,16 @@ export async function mount({content}) {
     else engine = tile(L('엔진', 'Engine'), L('켜짐', 'On'), L(`오늘 처리 ${doneToday} · 대기 ${queued}`, `${doneToday} done today · ${queued} queued`));
 
     let phone;
+    const at = (epoch) => (sameLocalDay(epoch) ? localTime(epoch) : shortEpoch(epoch));
     if (sync === 'connected') {
       phone = tile(L('폰', 'Phone'), chip('ok', '✓', L('연결됨', 'Connected')),
-        lastReceived ? L(`마지막 받은 녹음 ${localTime(lastReceived)}`, `last recording ${localTime(lastReceived)}`) : L('아직 받은 녹음 없음', 'nothing received yet'));
+        lastReceived ? L(`마지막 받은 녹음 ${at(lastReceived)}`, `last recording ${at(lastReceived)}`) : L('아직 받은 녹음 없음', 'nothing received yet'));
+    } else if (sync === 'disconnected') {
+      // Phones drop the connection for minutes at a time; only a longer gap means recordings are waiting there.
+      const seen = v.status.sync.last_seen, brief = Date.now() / 1000 - seen < 3600;
+      phone = tile(L('폰', 'Phone'), brief ? chip('idle', '…', L('잠깐 끊김', 'Briefly offline')) : chip('warn', '!', L('연결 끊김', 'Offline')),
+        brief ? L(`마지막 연결 ${at(seen)}`, `last connected ${at(seen)}`)
+          : L(`마지막 연결 ${at(seen)} · 새 녹음이 안 오면 폰에서 Syncthing을 열어 주세요`, `last connected ${at(seen)} · if recordings don't arrive, open Syncthing on the phone`));
     } else if (sync === 'awaiting_acceptance') {
       phone = tile(L('폰', 'Phone'), chip('warn', '!', L('수락 대기', 'Waiting')), h('a', {href: '/setup/3'}, L('폰에서 폴더 수락을 마쳐 주세요', 'Finish accepting the folder on the phone')));
     } else if (sync === 'not_shared') {
@@ -294,6 +301,7 @@ export async function mount({content}) {
         return h('div', {class: 'item'},
           h('div', null, h('a', {class: 't', href: `/notes/${encodeURIComponent(job.job_id)}`}, jobName(job)),
             h('div', {class: 'meta'}, h('span', null, localTime(job.updated_at)), job.duration_sec ? h('span', null, dur(job.duration_sec)) : null,
+              lateHours(job) ? h('span', null, L(`녹음 뒤 ${lateHours(job)}시간 지나 도착`, `arrived ${lateHours(job)} h after recording`)) : null,
               file ? h('span', {class: 'file mono'}, file) : null)),
           h('div', {class: 'side-r'}, needsReview(job) ? chip('warn', '!', L('확인 필요', 'Needs review')) : null));
       }) : h('div', {class: 'item full'}, h('p', {class: 'small muted'}, L('오늘 쓴 회의록이 아직 없어요.', 'No minutes written today yet.'))));

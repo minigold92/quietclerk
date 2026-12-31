@@ -10,6 +10,7 @@ import {get, put} from '../lib/api.js';
 import {btn, chip} from '../lib/ui.js';
 import {langSwitch} from '../lib/shell.js';
 import {live} from '../lib/live.js';
+import {shortEpoch} from '../lib/fmt.js';
 import {updateCheckControl} from '../lib/update.js';
 import {notesFolder} from '../lib/notes-folder.js';
 import {modelWatch, modelStrip, PREFETCH} from '../lib/setup-models.js';
@@ -141,6 +142,7 @@ export function basicPanel({apply, fail, engine}) {
     const extra = sync && Array.isArray(sync.extra) ? sync.extra.length : 0;
     return row('b-phone', L('폰', 'Phone'), null, h('div', {class: 'row'},
       state === 'connected' ? chip('ok', '✓', L('연결됨', 'Connected')) : state === 'awaiting_acceptance' ? chip('warn', '!', L('수락 대기', 'Waiting'))
+        : state === 'disconnected' ? chip('idle', '…', L(`끊김 · 마지막 연결 ${shortEpoch(sync.last_seen)}`, `Offline · last connected ${shortEpoch(sync.last_seen)}`))
         : state === 'not_shared' ? chip('idle', '—', L('연결 안 됨', 'Not connected')) : chip('idle', '?', L('확인 못 함', 'Unknown')),
       h('span', {class: 'small grow'}, L('녹음 폴더', 'Recordings folder'), extra ? L(` · 추가 받는 폴더 ${extra}개`, ` · ${extra} extra inbox${extra === 1 ? '' : 'es'}`) : null),
       btn({small: true, href: '/setup/3', label: L('폰 연결 다시 하기', 'Set up the phone again')})));

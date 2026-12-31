@@ -30,9 +30,13 @@ DATE_EXPR = re.compile(
 PAST = re.compile(r'[었았였]|했(?!으면)|\b(?:was|were|did|had|last)\b', re.I)
 # A speaker label is only an owner if that speaker took the task on in a cited line:
 # first-person commitment (제가, ~겠습니다, ~할게요) or assent (네, 알겠습니다) to a request.
-VOLUNTEER = re.compile(r'제가|내가|저희가|겠습니다|겠어요|겠고|[가-힣]게요|[할볼줄갈올]게(?![가-힣])|드릴게|'
-                       r'하기로|할 건데|할 거예요|맡|'
-                       r'\bI(?:\s+will|[’\']ll|\s+can)\b|\bwe(?:\s+will|[’\']ll)\b', re.I)
+_COMMITTED = (r'(?<!알)겠습니다|(?<!알)겠어요|겠고|[가-힣]게요|[할볼줄갈올]게(?![가-힣])|드릴게|하기로|할 건데|할 거예요|맡|'
+              r'\bI(?:\s+will|[’\']ll|\s+can)\b|\bwe(?:\s+will|[’\']ll)\b')
+COMMITTED = re.compile(_COMMITTED, re.I)
+VOLUNTEER = re.compile(r'제가|내가|저희가|알겠습니다|알겠어요|' + _COMMITTED, re.I)
+# "제가" without a commitment still means work ("제가 정리해서 올리고"), unless it is done, impossible or asked.
+_NOT_AHEAD = re.compile(r'수\s*(?:가|는|도)?\s*없|(?:이미|벌써)[^.?!]*[했됐렸냈겼였었았갔왔봤](?:습니다|어요|어|고요|는데요?)[.\s]*$')
+_ACKNOWLEDGED = re.compile(r'알겠습니다|알겠어요')
 ASSENT = re.compile(r'^\s*(?:네|예|넵|알겠습니다|알겠어요|좋아요|좋습니다|그럴게요|ok|okay|sure|yes)\b', re.I)
 ASSIGNMENT = re.compile(r'담당|맡|주세요|주십시오|부탁|하기로|진행합니다|작성합니다|'
                         r'\b(?:please|assigned|will|responsible|agreed)\b', re.I)
@@ -338,13 +342,21 @@ def _same_quantities(before, after):
     return True
 
 
+def _spelling(text):
+    """Without spaces and punctuation, but with the point in 3.2; the comma in 1,000 is only spelling."""
+    return re.sub(r'[\s!]|(?<!\d)[.,]|[.,](?!\d)|,(?=\d{3}(?!\d))', '', text).casefold()
+
+
 def _respelled(before, after):
-    """`before` in the spelling of `after` where only the spacing changed ("안나와" -> "안 나와")."""
+    """`before` in the spelling of `after` where only the spacing changed ("안나와" -> "안 나와").
+
+    A decimal point may come back ("53" -> "5.3": recognizers drop it) but not disappear.
+    """
     a, b = before.split(), after.split()
     result = []
     for tag, i, j, x, y in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
         old, new = ' '.join(a[i:j]), ' '.join(b[x:y])
-        if re.sub(r'[\s.,!]', '', old).casefold() == re.sub(r'[\s.,!]', '', new).casefold():
+        if _spelling(old) in (_spelling(new), _spelling(new).replace('.', '')):
             result.append(new)
         elif old:
             result.append(old)
@@ -402,6 +414,21 @@ def _owner_lines(owner, cited, turns, texts, meta):
                 supported.append(index)
                 break
     return supported
+
+
+def _gives_work(evidence):
+    """Whether the cited speech gives someone work. Loose on purpose: a wrong yes is one checkbox to delete,
+    a wrong no hides work under Review needed."""
+    for said in re.split(r'(?<=[.!?。？])\s+|\n', evidence):
+        for refusal in REFUSAL.finditer(said):   # only what follows it: "이건 안 하는 걸로 하고 그건 제가 해 놓을게요"
+            said = re.sub(r'^\S*', '', refusal.string[refusal.end():])
+        if COMMITTED.search(said) or ASSIGNMENT.search(said):
+            return True
+        if not question(said) and (REQUESTED.search(said)
+                                   or re.search('제가|내가|저희가', said) and not _NOT_AHEAD.search(said)):
+            return True
+    # "알겠습니다" accepts whatever else is cited, and nothing when it stands alone.
+    return bool(_ACKNOWLEDGED.search(evidence) and re.sub(r'네|예|넵|\W', '', _ACKNOWLEDGED.sub('', evidence)))
 
 
 def _deadline(deadline, evidence, recorded, language):
@@ -520,10 +547,7 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
         if dates:
             known = {resolve_date(m[0], recorded) for m in DATE_EXPR.finditer(evidence)}
             missing_date = any(not (day := resolve_date(d, recorded)) or day not in known for d in dates)
-        no_assignment = task and not any(
-            (VOLUNTEER.search(said) or ASSIGNMENT.search(said) or REQUESTED.search(said) and not question(said))
-            and not REFUSAL.search(said) for said in re.split(r'(?<=[.!?。？])\s+|\n', evidence))
-        doubtful = (doubtful or not current or len(cited) < len(set(identifiers)) or no_assignment
+        doubtful = (doubtful or not current or len(cited) < len(set(identifiers)) or task and not _gives_work(evidence)
                     or overstates(evidence, claim, decision=decision or task))
         if doubtful or missing_date:
             if not unverified or not task:
@@ -546,12 +570,6 @@ def verify_summary(summary, turns, texts, meta, recorded=None, language='ko'):
                 flag('priority_review')
         if decision and unverified:
             flag('priority_review')
-        grams = _grams(re.sub(r'^\s*[-*\d.]+\s*(?:\[[ xX]\])?', '', claim))
-        # Below 15% of character bigrams: unrelated evidence, not a paraphrase
-        # quality score. No neighbouring turns: those were not actually cited.
-        if len(grams) >= 3 and (not evidence or len(grams & _grams(evidence)) / len(grams) < .15):
-            flag('weak_citation')
-            unverified = True
         # Work that was given to someone stays in the checklist, with its owner, deadline or figures marked.
         # A question, a refusal, an uncited line or disputed audio keeps its text and links but gets no checkbox.
         if (task or tasks) and doubtful:

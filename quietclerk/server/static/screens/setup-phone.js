@@ -130,7 +130,7 @@ export async function step3({content, footer}) {
       phonePictures(),
       h('p', {class: 'small muted'}, L('그림은 단순화한 화면이에요. 실제 앱의 글자·배치는 버전마다 다를 수 있어요.', 'Pictures are simplified; labels and layout vary by app version.')),
       h('div', {class: 'row', role: 'status', 'aria-live': 'polite'},
-        f === 'awaiting_acceptance' ? [chip('run', '●', L('폰에서 폴더를 보내 주기를 기다리는 중…', 'Waiting for the phone to send the folder…')), h('span', {class: 'small muted'}, L('받으면 저절로 다음으로 넘어가요', 'This moves on by itself once it arrives'))]
+        f === 'awaiting_acceptance' || f === 'disconnected' ? [chip('run', '●', L('폰에서 폴더를 보내 주기를 기다리는 중…', 'Waiting for the phone to send the folder…')), h('span', {class: 'small muted'}, L('받으면 저절로 다음으로 넘어가요', 'This moves on by itself once it arrives'))]
           : f === 'not_shared' ? [chip('idle', '—', L('폴더 공유 전', 'Folder not shared yet')),
             h('span', {class: 'small muted'}, L('짝짓기를 마친 뒤, 이 Mac의 받는 폴더를 폰과 공유해야 해요. 엔진이 대신 공유해 주지는 못해서 Syncthing에서 직접 공유해 주세요.', 'After pairing, this Mac\'s inbox must be shared with the phone. The engine can\'t do that for you, so share it in Syncthing.'))]
             : chip('idle', '?', L('확인 못 함', 'Unknown'))),
@@ -159,7 +159,7 @@ export async function step3({content, footer}) {
 
   function render() {
     const f = state.folder && state.folder.state;
-    const paired = state.approved.size > 0 || f === 'awaiting_acceptance' || f === 'connected';
+    const paired = state.approved.size > 0 || f === 'awaiting_acceptance' || f === 'disconnected' || f === 'connected';
     const shared = f === 'connected';
     // Drawn again only when something it shows changed, so a fold the person opened stays open and the keyboard keeps its place.
     const waited = state.pairing && !paired && (Date.now() - state.started) / 60000 >= 10;

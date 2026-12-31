@@ -3,7 +3,7 @@
 // setup test show the same thing for the same job.
 import {L} from './i18n.js';
 import {get, post, jobPath} from './api.js';
-import {dur, localTime} from './fmt.js';
+import {dur, localTime, parseRecorded} from './fmt.js';
 
 export const STAGES = [
   ['convert', '변환', 'Convert'], ['diarize', '화자 분리', 'Speakers'], ['detect_language', '언어 감지', 'Language'],
@@ -27,6 +27,15 @@ export function needsReview(job) {
   } catch (_) {
     return false;
   }
+}
+
+// Whole hours between the end of a recording and its arrival on this Mac, 0 when it came promptly.
+// Past a week it is an older recording someone chose to fetch, not a late one.
+export function lateHours(job) {
+  const t = parseRecorded(job.recorded_at);
+  if (!t || !job.created_at) return 0;
+  const hours = (job.created_at - new Date(t.y, t.mo - 1, t.d, t.h, t.mi).getTime() / 1000 - (job.duration_sec || 0)) / 3600;
+  return hours >= 1 && hours < 168 ? Math.floor(hours) : 0;
 }
 
 export const PROVIDER_NAME = {codex: 'Codex CLI', claude: 'Claude Code', ollama: 'Ollama', gemini: 'Gemini CLI', omp: 'omp'};

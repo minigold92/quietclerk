@@ -9,10 +9,19 @@ import subprocess
 import tempfile
 from dataclasses import asdict
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from .. import backfill, providers, store, syncthing
 from ..providers import cli, decoy
+
+
+def _last_seen(value):
+    """Epoch seconds of Syncthing's lastSeen; 0 for a device that never connected (it reports 1970) or a bad value."""
+    try:
+        return max(0.0, datetime.fromisoformat(value).timestamp())
+    except (TypeError, ValueError):
+        return 0.0
 
 
 class Syncthing:
@@ -58,18 +67,26 @@ class Syncthing:
         connections = cache['connections']
         peers = [item['deviceID'] for item in folder.get('devices', [])]
         peers = [peer for peer in peers if peer != cache['local']]
+        online = [peer for peer in peers if connections.get(peer, {}).get('connected')]
+        extra = {}
         if not peers:
             state = 'not_shared'
-        else:
+        elif online:
             # Transport connectivity alone does not prove folder acceptance.
             # https://docs.syncthing.net/rest/db-completion-get.html
-            accepted = any(
-                connections.get(peer, {}).get('connected') and self.api(
-                    'GET', 'db/completion', {'device': peer, 'folder': folder['id']}).get('remoteState') == 'valid'
-                for peer in peers)
+            accepted = any(self.api('GET', 'db/completion', {'device': peer, 'folder': folder['id']}).get('remoteState') == 'valid'
+                           for peer in online)
             state = 'connected' if accepted else 'awaiting_acceptance'
+        else:
+            # Whether an offline phone accepted the folder is unknown; one that was never here has not.
+            if 'seen' not in cache:
+                cache['seen'] = self.api('GET', 'stats/device', {}) or {}
+            last_seen = max(_last_seen(cache['seen'].get(peer, {}).get('lastSeen')) for peer in peers)
+            state = 'disconnected' if last_seen else 'awaiting_acceptance'
+            if last_seen:
+                extra = {'last_seen': last_seen}
         return {'state': state, 'folder_id': folder['id'], 'phone_recordings': None,
-                'count_reason': 'remote_inventory_unavailable'}
+                'count_reason': 'remote_inventory_unavailable'} | extra
 
     def folder(self):
         """The primary inbox's state, plus `extra`: one entry per extra inbox with its path, whether it exists

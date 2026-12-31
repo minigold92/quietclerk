@@ -7,6 +7,7 @@ import ctypes
 import errno
 import logging
 import hashlib
+import html
 import base64
 import json
 import os
@@ -134,6 +135,67 @@ def _task_key(text):
     return ' '.join(re.sub(r'\[\[#\^t\d+\\?\|[^\]]*\]\]|\[\?t\d+\]', ' ', text).split())
 
 
+_CITE_TIME = re.compile(r'\[\[#\^t\d+\\?\|([^\]]*)\]\]')
+_CHECKBOX = re.compile(r'(?m)^\s*[-*] \[.\] (.+?)(?:[ \t]+\^[\w-]+)?[ \t\r]*$')
+_TASK_EXTRAS = re.compile(r'\([^()]*/[^()]*\)|· (?:근거 확인|화자 확인|원음 확인|Check (?:source|speaker|audio))|숫자 확인|Check numbers')
+SIMILAR_TASK = .5   # every pair above it in nine re-summarized meetings was the same work (2026-12-31)
+
+
+def _task_words(text):
+    """Character pairs of the work itself, without its links, owner, deadline and marks."""
+    text = re.sub(r'\W', '', _TASK_EXTRAS.sub(' ', _task_key(text))).lower()
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def similar_task(a, b):
+    """Probably the same work worded again: much the same words, from a speech both cite."""
+    x, y = _task_words(a), _task_words(b)
+    times, others = set(_CITE_TIME.findall(a)), set(_CITE_TIME.findall(b))
+    return bool(x and y and times & others) and 2 * len(x & y) / (len(x) + len(y)) >= SIMILAR_TASK
+
+
+def _same_labels(ctx, run_id):
+    """Whether S1, S2, ... still mean what they meant in the run that wrote the tasks."""
+    def rows(run):
+        path = Path(ctx.settings['root']) / 'work' / ctx.job['job_id'] / 'runs' / str(run) / 'turns.json'
+        return [(t['start'], t['speaker']) for t in json.loads(path.read_text(encoding='utf-8'))]
+    try:
+        return run_id == ctx.job['current_run_id'] or rows(run_id) == rows(ctx.job['current_run_id'])
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def task_names(con, job_id, rows=None):
+    """Confirmed names as replace_speaker_names takes them, for a text that render.py already made safe."""
+    from ..overrides import stored_names
+    return {label: {**row, 'name': html.escape(render._inert_plugins(row['name']), quote=False)}
+            for label, row in stored_names(con, job_id, rows).items()}
+
+
+def _user_tasks(ctx, body):
+    """(body with confirmed names in untouched task lines, texts of every task the user already has).
+
+    A line is untouched only if it is exactly what the engine wrote; its checkbox may have changed.
+    Lines the user edited, moved or removed stay as they are.
+    """
+    before = task_names(ctx.con, ctx.job['job_id'])
+    extra = getattr(ctx, 'publication_extra', {})
+    state = extra.get('overrides') or getattr(ctx, 'override_state', None)
+    after = before if state is None else task_names(None, None, state['speakers'])
+    start, end = record_span(body)
+    head, known = body[:start], []
+    for row in ctx.con.execute('SELECT task_id,first_run_id,text FROM note_tasks WHERE job_id=?', (ctx.job['job_id'],)):
+        old, new = (render.replace_speaker_names(row['text'], names) for names in (before, after))
+        known += [row['text'], old, new]
+        if 'rewrite' in extra and old != new and _same_labels(ctx, row['first_run_id']):
+            ident = row['task_id'].rsplit(':', 1)[-1]
+            line = re.compile(rb'(?m)^(- \[[^\]\n]\] )' + re.escape(old.encode())
+                              + rb'(?= \^' + re.escape(ident.encode()) + rb'\r?$)')
+            head = line.sub(lambda match, new=new: match[1] + new.encode(), head, count=1)
+    known += _CHECKBOX.findall((head + body[end:]).decode('utf-8'))
+    return head + body[start:], known
+
+
 def record_span(body):
     """(start, end) byte offsets of the engine-owned record: from the single record heading
     line to the first notes heading after it. Anything else in the body is the user's."""
@@ -168,11 +230,12 @@ def new_body(header, generated, task_texts, language='ko'):
     return body.encode('utf-8'), tasks
 
 
-def merge_body(current, header, generated, tasks, language):
+def merge_body(current, header, generated, tasks, language, similar=()):
     start, end = record_span(current)
-    if tasks:
+    if tasks or similar:
+        like = 'Like a task you already have: ' if language == 'en' else '기존 할 일과 비슷함: '
         generated += '\n\n## ' + ('Newly proposed tasks' if language == 'en' else '새로 제안된 할 일')
-        generated += '\n' + '\n'.join('- [ ] ' + task for task in tasks)
+        generated += '\n' + '\n'.join(['- [ ] ' + task for task in tasks] + [f'- {like}{task}' for task in similar])
     return current[:start] + _record(header, generated, language).encode() + current[end:]
 
 
@@ -269,10 +332,14 @@ def publish(ctx, props, generated, tasks, language, *, conversion=None):
         if conversion is not None:
             body += conversion['preserved']
     else:
-        # Only tasks the first summary did not already put in the user's list are "new";
-        # a plain re-render must not re-propose the same sentences.
-        known = {_task_key(row['text']) for row in ctx.con.execute('SELECT text FROM note_tasks WHERE job_id=?', (ctx.job['job_id'],))}
-        body, new_tasks = merge_body(body, header, generated, [t for t in tasks if _task_key(t) not in known], language), []
+        # Only tasks the user does not have yet are "new": the first summary's, under any name its speakers had
+        # since, and the ones in the user's own list. A reworded one is shown without a second checkbox.
+        body, known = _user_tasks(ctx, body)
+        keys = {_task_key(text) for text in known}
+        fresh = [t for t in tasks if _task_key(t) not in keys]
+        similar = [t for t in fresh if any(similar_task(t, text) for text in known)]
+        body = merge_body(body, header, generated, [t for t in fresh if t not in similar], language, similar)
+        new_tasks = []
     target = existing or output / render.note_name(datetime.strptime(ctx.job['recorded_at'], '%Y%m%d-%H%M%S'),
                                                   merged.get('title'), 'Recording', mtype=merged.get('type'))
     if conversion is not None:

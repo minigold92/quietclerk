@@ -12,7 +12,7 @@ from .transcript import stamp
 
 BASE_FILE = '회의록-v2.base'
 # Historical engine templates remain available for exact/semantic upgrade checks.
-LEGACY_BASE_TEMPLATES = ('''filters:
+_FIRST_BASE_TEMPLATE = '''filters:
   and:
     - file.ext == "md"
     - qc_schema == 2
@@ -52,8 +52,7 @@ views:
         - status == "draft"
         - needs_review == true
     order: [title, date, needs_review, formula.status_ko]
-''',)
-LEGACY_BASE_HASHES = frozenset(hashlib.sha256(text.encode()).hexdigest() for text in LEGACY_BASE_TEMPLATES)
+'''
 BASE_TEMPLATE = '''filters:
   and:
     - file.ext == "md"
@@ -91,14 +90,18 @@ views:
   - type: table
     name: 검토 대기
     filters:
-      or:
-        - status == "draft"
+      and:
         - needs_review == true
+        - status != "reviewed"
     order: [title, formula.when, needs_review, formula.status_ko]
     sort:
       - property: started_at
         direction: DESC
 '''
+LEGACY_BASE_TEMPLATES = (_FIRST_BASE_TEMPLATE, BASE_TEMPLATE.replace(
+    'and:\n        - needs_review == true\n        - status != "reviewed"',
+    'or:\n        - status == "draft"\n        - needs_review == true'))
+LEGACY_BASE_HASHES = frozenset(hashlib.sha256(text.encode()).hexdigest() for text in LEGACY_BASE_TEMPLATES)
 # The engine owns the body from the "meeting record" heading up to the "notes" heading.
 # Plain headings instead of comment markers: Obsidian shows comments in Live Preview.
 RECORD_HEADINGS = {'ko': '## 회의 내용', 'en': '## Meeting record'}
@@ -306,7 +309,7 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
         reasons.append('language_uncertain')
     if '## 확인 필요' in summary or '## Review needed' in summary:
         reasons.append('summary_review')
-    reasons = list(dict.fromkeys(reasons))
+    reasons = [r for r in dict.fromkeys(reasons) if r != 'weak_citation']   # retired; stored with older meetings
     summary = replace_speaker_names(summary, meta.get('speakers', {}))
     tasks, summary = split_tasks(safe_summary(summary))
     messages = {
@@ -332,8 +335,6 @@ def components(job, recorded, turns, texts, meta, summary, notes, engines, proce
                                  '할 일 기한이 인용한 대화록으로 뒷받침되지 않아 ‘근거 확인’을 붙였습니다.'),
         'unsupported_number': ('Some numbers or units differ from the cited lines; check marked figures.',
                                '숫자·단위가 인용한 대화록과 다릅니다. 표시한 수치를 확인해 주세요.'),
-        'weak_citation': ('Some claims have little lexical overlap with their cited lines; check the evidence.',
-                          '일부 문장이 인용한 대화록과 어휘 겹침이 낮습니다. 근거를 확인해 주세요.'),
     }
     warnings = [messages[reason][0 if en else 1] for reason in dict.fromkeys(reasons) if reason in messages]
     if warnings:
